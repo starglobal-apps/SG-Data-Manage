@@ -16,32 +16,67 @@ function mSrns_(L, dept) {
   return srnOptions_(L, dept, 'STITCH').map(function(o) { return { srn: o.srn, balance: o.balance, limit: o.limit, used: o.used }; });
 }
 
-// Attendance typed straight into the main attendance sheets (MASTER DATA cols A/B/C), recent days only. Cached 30 min.
-//   A FAC666 Final [date, location, dept, designation, hours, count] · C FAC117 Final [date, location, dept, designation, hours, count, …]
-//   B OT (both) [date, location, line, 'OT', designation, OT hours, count, …]
+// Attendance typed straight into the main attendance sheets (' karigar att_666' / '117' / 'OT att', read directly, only
+// rows dated SHEET_ATT_FROM onwards): { 'date|dept|shift': { factory, count, roles, hours, rows: {'role|hours': n}, srn,
+// supervisor, incharge } }. The app's own attendance always wins over it (the app writes its lines to these sheets too).
+// User, 2 Dec 2026: lines whose attendance was put in the sheet by hand show in the app (card, hourly target, output pending).
+// Served stale-while-revalidate (m.warm rebuilds it every ~5 min); attSync_ drops a line from it when the app rewrites it.
 var PHONE_FROM = '2026-09-29';   // the phone app's output list starts here (user, 30 Sep 2026)
+var SHEET_ATT_FROM = '2026-12-02';
 function sheetAttAgg_() {
-  return {};   // 2026-10-01: attendance sheets are no longer read — only attendance entered in the app is used (user)
-  var hit = cacheGetBig_('sheet_att2');
+  var hit = cacheGetBig_('sheet_att3');
   if (hit) return hit;
-  var out = {}, md = getSS_().getSheetByName(MASTER_SHEET_NAME);
-  var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000));
-  if (from > PHONE_FROM) from = PHONE_FROM;
-  if (md && md.getLastRow() >= 3) {
-    md.getRange(3, 1, md.getLastRow() - 2, 3).getValues().forEach(function(row) {
-      [[row[0], 'Final', 2, 3, 4, 5], [row[1], 'OT', 2, 4, 5, 6], [row[2], 'Final', 2, 3, 4, 5]].forEach(function(c) {
-        var a = parseJson_(c[0]); if (!a) return;
-        var d = dateKey_(a[0]); if (d === '9999-12-31' || d < from) return;
-        var dept = str_(a[c[2]]), role = str_(a[c[3]]), hours = num_(a[c[4]]), n = num_(a[c[5]]);
-        if (!dept || n <= 0) return;
-        var k = d + '|' + dept + '|' + c[1], o = out[k] = out[k] || { factory: str_(a[1]).replace(/\D/g, ''), count: 0, roles: {}, hours: 0, rows: {} };
+  var out = {};
+  try {
+    var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000)); if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
+    ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+      var T = CFG.FINAL_TARGETS[tk], col = {}, c2 = 0, id = srcId_(T.srcKey);
+      Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c; if (+c > c2) c2 = +c; });
+      // the date column first (light): rows are added at the bottom, so only the rows from the first recent date are read
+      var dates = Sheets.Spreadsheets.Values.get(id, a1_(T.sheet, T.minRow, col.date, 1), { valueRenderOption: 'FORMATTED_VALUE' }).values || [];
+      var first = -1, miss = 0;
+      for (var i = dates.length - 1; i >= 0; i--) {
+        var dk = dateKey_((dates[i] || [])[0]);
+        if (dk === '9999-12-31') continue;
+        if (dk >= from) { first = i; miss = 0; } else if (++miss > 300) break;   // older rows: stop after a run of them
+      }
+      if (first < 0) return;
+      var r1 = T.minRow + first, r2 = T.minRow + dates.length - 1;
+      var v = Sheets.Spreadsheets.Values.get(id, a1_(T.sheet, r1, 1, c2, r2), { valueRenderOption: 'FORMATTED_VALUE' }).values || [];
+      v.forEach(function(r) {
+        var g = function(f) { var x = col[f] ? r[col[f] - 1] : ''; return x === undefined || x === null ? '' : x; };
+        var d = dateKey_(g('date')), dept = str_(g('dept')), n = num_(g('count'));
+        if (d === '9999-12-31' || d < from || !dept || n <= 0) return;
+        var shift = tk === 'ATT_OT' ? (/night/i.test(str_(g('otType'))) ? 'Night' : 'OT') : 'Final';
+        var role = str_(g('role')), hours = num_(g('hours'));
+        var fac = str_(g('factory')).replace(/\D/g, '') || (dept.match(/^FAC(\d+)/i) || [])[1] || (tk === 'ATT_117' ? '117' : '666');
+        var k = d + '|' + dept + '|' + shift, o = out[k] = out[k] || { factory: fac, count: 0, roles: {}, hours: 0, rows: {}, srn: '', supervisor: '', incharge: '' };
         o.count += n; o.roles[role] = (o.roles[role] || 0) + n; if (hours > o.hours) o.hours = hours;
         o.rows[role + '|' + hours] = (o.rows[role + '|' + hours] || 0) + n;
+        o.srn = o.srn || str_(g('srn')).toUpperCase(); o.supervisor = o.supervisor || str_(g('supervisor')); o.incharge = o.incharge || str_(g('incharge'));
       });
     });
-  }
-  cachePutBig_('sheet_att2', out, 1800);
+  } catch (e) { return {}; }   // sheet not readable now: the app's own attendance only (not cached, tried again next time)
+  cachePutBig_('sheet_att3', out, 300);
   return out;
+}
+// a line's latest app attendance before a date (SRN, supervisor, incharge) — for a line typed in the sheet without them
+function lastAppAtt_(factory, dept, date) {
+  var best = null;
+  readDaily_(CFG.TABS.ATT_DAILY).forEach(function(r) {
+    if (str_(r.factory) !== factory || str_(r.dept) !== dept || str_(r.date) >= date || !str_(r.srn)) return;
+    if (!best || str_(r.date) > str_(best.date)) best = r;
+  });
+  var staff = {}; try { staff = lineStaffOf_(dept) || {}; } catch (e) {}
+  return { srn: best ? str_(best.srn) : '', supervisor: (best && str_(best.supervisor)) || str_(staff.supervisor), incharge: (best && str_(best.incharge)) || str_(staff.incharge) };
+}
+// a line known only from the sheet: its fixed floor when Auto floor is on ('' = the usual LINE_FLOOR)
+function sheetAutoFloor_(factory, dept) { var f = ''; try { f = lineAutoFloorNow_(dept); } catch (e) {} return f ? 'FAC' + factory + '-Stitching ' + f : ''; }
+// the app has just rewritten / removed a line's rows in the main sheet: the copy read from the sheet must not show it any more
+function sheetAttDrop_(date, dept, shift) {
+  var hit = cacheGetBig_('sheet_att3'), k = date + '|' + dept + '|' + (shift || 'Final');
+  if (!hit || !hit[k]) return;
+  delete hit[k]; cachePutBig_('sheet_att3', hit, 300);
 }
 
 // The data recorder(s) a line's attendance of a date belongs to: names on its rows of that shift (entered_by), leaving out
@@ -86,19 +121,25 @@ function mAtt_(req, user) {
     var fin = attDay.filter(function(r) { return str_(r.dept) === d.dept && str_(r.shift) === 'Final'; });
     var ot = attDay.filter(function(r) { return str_(r.dept) === d.dept && str_(r.shift) === 'OT'; });
     var night = attDay.filter(function(r) { return str_(r.dept) === d.dept && str_(r.shift) === 'Night'; }).reduce(function(t, r) { return t + num_(r.count); }, 0);
-    var shF = sheet[date + '|' + d.dept + '|Final'], shO = sheet[date + '|' + d.dept + '|OT'];
+    var shF = sheet[date + '|' + d.dept + '|Final'], shO = sheet[date + '|' + d.dept + '|OT'], shN = sheet[date + '|' + d.dept + '|Night'];
+    if (!night && shN) night = shN.count;
     var roles = {}, count = 0, fromSheet = false, srn = '', sup = '', inc = '', by = '';
     if (fin.length) {
       fin.forEach(function(r) { roles[str_(r.role)] = (roles[str_(r.role)] || 0) + num_(r.count); count += num_(r.count); });
       srn = str_(fin[0].srn); sup = str_(fin[0].supervisor); inc = str_(fin[0].incharge); by = str_(fin[0].entered_by);
-    } else if (shF) { roles = shF.roles; count = shF.count; fromSheet = true; }
+    } else if (shF) {
+      roles = shF.roles; count = shF.count; fromSheet = true;
+      var lp = lastAppAtt_(factory, d.dept, date);   // the sheet row has no SRN / names: the line's last app attendance (hourly target needs the SRN)
+      srn = shF.srn || lp.srn; sup = shF.supervisor || lp.supervisor; inc = shF.incharge || lp.incharge;
+      if (!srn && d.cat === 'STITCH') try { var lo = mSrns_(ledgerLite_(), d.dept); srn = ((lo.filter(function(o) { return o.balance > 0; })[0] || lo[0]) || {}).srn || ''; } catch (e) {}   // else the SRN loaded on the line
+    }
     var otCount = ot.length ? ot.reduce(function(t, r) { return t + num_(r.count); }, 0) : (shO ? shO.count : 0);
     var owners = count ? attOwners_(fin, date, d.dept, 'Final') : [], mineLine = lineVisible_(user, owners, d.dept);
     pick.push({ dept: d.dept, cat: d.cat, filled: count > 0, by: count && !mineLine ? owners.join(', ') : '' });
     if (!count || !mineLine) return;   // filled by another recorder: not on this recorder's list
     var ev = mEvents_(events, d.dept), mpNow = fromSheet ? count : mpAtSlot_(attDay, events, d.dept, slot);
     var rolesNow = fromSheet ? roles : rolesAtSlot_(attDay, events, d.dept, slot);   // people there now (half day / absent / transfers): the hourly target
-    items.push({ dept: d.dept, cat: d.cat, count: count, srn: srn, supervisor: sup, incharge: inc, by: by, fromSheet: fromSheet, inSheet: !!shF, roles: roles,
+    items.push({ dept: d.dept, cat: d.cat, count: count, srn: srn, supervisor: sup, incharge: inc, by: by, fromSheet: fromSheet, inSheet: fromSheet, roles: roles,
                  ot: otCount, night: night, status: st[d.dept + '|ATT'] || '', events: ev, mpNow: mpNow, rolesNow: rolesNow,
                  otRoles: otRolesOf_(ot), otSrn: ot.length ? str_(ot[0].srn) : '' });   // OT people by role: the OT hourly target
     wa.depts.push({ dept: d.dept, cat: d.cat });
@@ -178,9 +219,9 @@ function mOut_(req, user) {
       if (sh === 'Final') { var close = lineClose_(dayEv, dept); if (close) hours = Math.min(hours, close.eff); }
       mp = sh === 'Final' ? mpAtSlot_(rows, dayEv, dept, M_SLOT.Final) : base;
       attSrn = str_(rows[0].srn);
-    } else { base = sheet[k].count; mp = base; hours = sheet[k].hours || (sh === 'OT' ? 2 : 8); }
+    } else { base = sheet[k].count; mp = base; hours = sheet[k].hours || (sh === 'OT' ? 2 : 8); attSrn = sheet[k].srn || lastAppAtt_(factory, dept, d).srn; }
     var line = { reason: reasonOf[d + '|' + dept + '|' + sh] || '', date: d, dept: dept, shift: sh, slot: M_SLOT[sh], fromSheet: src === 'sheet', mp: mp, mpBase: base, hours: hours, attSrn: attSrn,
-                 floor: (src === 'app' && attFloor_(rows, dept)) || (lineFloor[dept] ? lineFloor[dept].value : ''), events: sh === 'Final' ? mEvents_(dayEv, dept) : [], entries: entries, status: status,
+                 floor: (src === 'app' && attFloor_(rows, dept)) || (src === 'sheet' && sheetAutoFloor_(factory, dept)) || (lineFloor[dept] ? lineFloor[dept].value : ''), events: sh === 'Final' ? mEvents_(dayEv, dept) : [], entries: entries, status: status,
                  opensAt: d === today && sh === 'Final' ? outOpenAt_(hours) : '' };   // the phone keeps it locked until then
     var hasOut = outRows.length > 0 || sheetDays[dept + '|' + d + '|' + sh];
     if (d === today && outRows.length) done.push(line);
@@ -230,7 +271,7 @@ function mWarm_(req, user) {
     // all: everything counts as old (others keep getting the old copy until the new one is built) + the small caches go
     if (req.all) { Object.keys(SWR_KEYS_).forEach(function(k) { c.put(k + '#t', '0', 21600); }); ['app_agg', 'hist_agg', 'hist_qc', 'defects_master', 'users_rows'].forEach(cacheDelBig_); Object.keys(CFG.TABS).forEach(function(k) { invalidateDaily_(CFG.TABS[k]); }); }
     SWR_REFRESH_ = true;
-    [mastersRows_, loadingAgg_, summaryAgg_, bulletinSam_, planAgg_].forEach(function(fn) { fn(); });
+    [mastersRows_, loadingAgg_, summaryAgg_, bulletinSam_, planAgg_, sheetAttAgg_].forEach(function(fn) { fn(); });
     try { syncLines_(); } catch (e) {}   // new line codes from loading / plan -> SETTINGS   // the phone reads only these (loading: new challans show within minutes)
   } finally { SWR_REFRESH_ = false; c.remove('warm_running'); }
   // data sent to the main sheets: bring it into MASTER DATA and clean the app copies (was a trigger)

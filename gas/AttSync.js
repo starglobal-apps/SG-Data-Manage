@@ -26,6 +26,7 @@ function attSync_(date, factory, dept, shift, user, isUpdate) {
       fin.rows.forEach(function(row) { row.status = keep ? (old.byRole[str_(row.role)] || old.any || '') : ''; });
       if (fin.rows.length) appendFinal_(T, fin.rows);
       attSyncMark_(date, factory, dept, shift, eff, user);
+      try { sheetAttDrop_(date, dept, shift); } catch (e) {}   // the app's rows are the line now (or it was removed)
       res = { ok: true, rows: fin.rows.length, removed: n, target: fin.target };
     });
     audit_(user, 'att.sync', date + '|' + factory + '|' + dept + '|' + shift, res);

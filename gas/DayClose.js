@@ -73,7 +73,8 @@ function dayBuild_(req, user) {
     var effAtt = effectiveAttendanceDetail_(date, factory, dept, shift, att, events);
     if (!effAtt.length) {   // attendance only in the main sheet (typed there): take manpower from it
       var sa = sheetAttAgg_()[date + '|' + dept + '|' + shift];
-      if (sa) effAtt = Object.keys(sa.roles).map(function(role) { return { role: role, hours: sa.hours, count: sa.roles[role], remark: '' }; });
+      if (sa) effAtt = Object.keys(sa.rows || {}).map(function(k) { var q = k.split('|'); return { role: q[0], hours: sa.hours ? num_(q[1]) : shiftHours_(shift), count: sa.rows[k], remark: '' }; })
+        .filter(function(r) { return r.hours > 0; });   // 0-hour rows in the sheet = absent
     }
     var byRole = {}; effAtt.forEach(function(r) { byRole[r.role] = (byRole[r.role] || 0) + r.count; });
     // one final row per working-hours group: the longest-hours group carries the output, the others output 0

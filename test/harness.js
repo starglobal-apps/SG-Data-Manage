@@ -587,4 +587,33 @@ var o35 = call('rec1', 'm.outSave', { rid: 'o35', date: D35, factory: '666', dep
 var r35 = readTab_(CFG.TABS.DAY_SUMMARY).filter(x => x.date === D35 && x.dept === L2 && x.type === 'STITCH' && x.shift === 'OT')[0];
 var f35 = r35 ? parseJsonArr_(r35.flags).filter(f => f.level === 'block' && /Loading/.test(f.msg)) : [];
 check('output over the loading (phone thought it was within): saved, waiting for approval, loading alert for the approver', o35.ok && r35 && r35.status === 'Submitted' && f35.length === 1, [o35, r35 && r35.status, r35 && r35.flags]);
+// ========== 36. attendance typed by hand in the main sheets: shows in the app (card, SRN for the hourly target, OT), output pending + save ==========
+SHEET_ATT_FROM = '2000-01-01'; cacheDelBig_('sheet_att3');
+var D36 = fmtDate_(new Date(new Date(TODAY + 'T12:00:00').getTime() - 8 * 86400000)), SD36 = fmtSheetDate_(D36);
+var k666 = ssById(ATTID).getSheetByName(' karigar att_666').data, kOT = ssById(ATTID).getSheetByName('OT att').data;
+k666.push(['', '', SD36, 'FAC666', L2, 'Operator', 8, 12, '', 'Inc36', 'Sup36', 'SRN0620A', '', '']);
+k666.push(['', '', SD36, 'FAC666', L2, 'Helper', 8, 3, '', 'Inc36', 'Sup36', 'SRN0620A', '', '']);
+k666.push(['', '', SD36, 'FAC666', L2, 'Operator', 4, 2, '', 'Inc36', 'Sup36', 'SRN0620A', 'half day', '']);
+kOT.push(['', '', SD36, 'FAC666', L2, 'OT', 'Operator', 2, 6, '', 'Inc36', 'Sup36', 'SRN0620A', '', '']);
+var D36N = fmtDate_(new Date(new Date(TODAY + 'T12:00:00').getTime() + 86400000));
+k666.push(['', '', fmtSheetDate_(D36N), 'FAC666', L1, 'Operator', 8, 9, '', '', '', '', '', '']);   // no SRN / names in the sheet: the line's last app attendance
+var it36s = (call('rec1', 'm.att', { factory: '666', date: D36N }).items || []).filter(x => x.dept === L1)[0];
+check('hand-typed line without SRN: SRN + supervisor from the line\'s last app attendance', it36s && it36s.fromSheet && it36s.count === 9 && it36s.srn === 'SRN0620A' && !!it36s.supervisor, it36s);
+var D36L = fmtDate_(new Date(new Date(TODAY + 'T12:00:00').getTime() - 15 * 86400000));
+k666.push(['', '', fmtSheetDate_(D36L), 'FAC666', L3, 'Operator', 8, 7, '', '', '', '', '', '']);   // no app attendance ever before: the SRN loaded on the line
+cacheDelBig_('sheet_att3');   // the sheet copy is cached: read the new row
+var lastApp36 = lastAppAtt_; lastAppAtt_ = () => ({ srn: '', supervisor: '', incharge: '' });   // as if the line never had app attendance
+var it36l = (call('admin', 'm.att', { factory: '666', date: D36L }).items || []).filter(x => x.dept === L3)[0];
+lastAppAtt_ = lastApp36;
+check('hand-typed line, no SRN anywhere before: the SRN loaded on the line', it36l && it36l.fromSheet && it36l.srn === 'SRN0621A', it36l);
+var a36 = call('rec1', 'm.att', { factory: '666', date: D36 }), it36 = (a36.items || []).filter(x => x.dept === L2)[0];
+check('hand-typed sheet attendance on the Attendance tab: 17 people, SRN + names from the sheet, OT 6', it36 && it36.fromSheet && it36.count === 17 && it36.srn === 'SRN0620A' && it36.supervisor === 'Sup36' && it36.ot === 6 && it36.rolesNow.Operator === 14, it36);
+var o36 = call('rec1', 'm.out', { factory: '666' }), g36 = ((o36.groups || []).filter(g => g.date === D36)[0] || { lines: [] }).lines.filter(l => l.dept === L2);
+check('hand-typed sheet attendance: shift + OT output pending, SRN from the sheet', g36.length === 2 && g36.every(l => l.fromSheet && l.attSrn === 'SRN0620A') && g36.filter(l => l.shift === 'Final')[0].mp === 17, g36);
+var os36 = call('rec1', 'm.outSave', { rid: 'o36', date: D36, factory: '666', dept: L2, shift: 'Final', slot: '17-18', srn: 'SRN0620A', qty: 150, other: 0, floor: '', reason: '' });
+var r36 = readTab_(CFG.TABS.DAY_SUMMARY).filter(x => x.date === D36 && x.dept === L2 && x.type === 'STITCH' && x.shift === 'Final')[0], p36 = r36 ? parseJsonObj_(r36.payload) : {};
+check('output of a hand-typed line saved for approval: manpower 17, half day split kept (8 h 15 + 4 h 2)', os36.ok && r36 && r36.status === 'Submitted' && p36.manpower === 17 && (p36.splits || []).map(x => x.hours + ':' + x.manpower).join() === '8:15,4:2', [os36, r36 && r36.status, p36]);
+call('rec1', 'att.save', { phone: true, rid: 'a36', date: D36, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 11 }] });
+var it36b = (call('rec1', 'm.att', { factory: '666', date: D36 }).items || []).filter(x => x.dept === L2)[0];
+check('the recorder fills the line in the app: the app attendance wins at once (not the old sheet copy)', it36b && !it36b.fromSheet && it36b.count === 11 && attSheetRows(L2, D36).length === 1, [it36b, attSheetRows(L2, D36)]);
 console.log(RESULTS.join('\n')); console.log('\n' + RESULTS.filter(r => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);
