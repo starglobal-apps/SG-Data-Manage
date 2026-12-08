@@ -78,10 +78,13 @@ global.Sheets = Sheets;
 // services of cloudflare/src/gas/google.js); otherwise the gas files straight on the fakes above.
 var DO_MODE = process.env.BACKEND === 'do';
 if (DO_MODE) {
-  var GG = require('../cloudflare/src/gas/google.js').createGoogle({ tz: 'Asia/Kolkata' });
+  // the Durable Object runtime: every sheet kept in SQLite (node:sqlite here), only changed chunks written per call
+  var SQLD = require('../cloudflare/src/gas/store.js').nodeSql(require('node:sqlite').DatabaseSync);
+  var TXN = fn => { SQLD.db.exec('BEGIN'); try { fn(); SQLD.db.exec('COMMIT'); } catch (e) { SQLD.db.exec('ROLLBACK'); throw e; } };
+  var RT = require('../cloudflare/src/gas/runtime.js').createRuntime({ sql: SQLD, txn: TXN, sourceIds: {} });
+  var GG = RT.GG, GAS = RT.GAS;
   ssById = GG.ssById; APP = GG.APP; PROPS = GG.props; Sheets = GG.services.Sheets;
   Object.assign(global, GG.services);
-  var GAS = require('../cloudflare/src/gas/bundle.js').createGas({ services: GG.services, SOURCE_IDS: {} });
   GAS.names.forEach(n => { var d = Object.getOwnPropertyDescriptor(globalThis, n); if (d && !d.configurable) return; Object.defineProperty(globalThis, n, { get: () => GAS.get(n), set: v => GAS.set(n, v), configurable: true }); });
 } else fs.readdirSync('gas').filter(f => f.endsWith('.js') && f !== 'Sources.js').sort().forEach(f => vm.runInThisContext(fs.readFileSync('gas/' + f, 'utf8'), { filename: f }));
 // fake source ids: the test never needs (or touches) the real spreadsheets
@@ -106,7 +109,7 @@ seed(SOURCE_IDS.PLAN, 'Making Plan Response for Production', [['h']]);
 // plan row in MASTER DATA col K: L1 / SRN0620A / today: 220 pcs, 20 op + {"Helper":5} = 25 people, 10 h -> rate 0.88
 var md = APP.getSheetByName('MASTER DATA'); md.data[2] = []; md.data[2][10] = JSON.stringify(['ts', 'SRN0620A', 'TOTE', 'FAC666-Line 1-SL001', TODAY.split('-').reverse().join('/'), 'Thu', 220, 1000, '{}', 20, '{"Helper":5}', 25, 10, 220]);
 // ---------- helpers ----------
-function post(body) { var out = doPost({ postData: { contents: JSON.stringify(body) } }); return JSON.parse(out.getContent()); }
+function post(body) { if (DO_MODE) return JSON.parse(RT.handle(JSON.stringify(body))); var out = doPost({ postData: { contents: JSON.stringify(body) } }); return JSON.parse(out.getContent()); }
 var TOK = {}; TOK.rec1 = post({ action: 'login', pin: '2222' }).token; TOK.rec2 = post({ action: 'login', pin: '3333' }).token; TOK.admin = post({ action: 'login', pin: '1111' }).token;
 function call(who, action, p) { return post(Object.assign({}, p || {}, { action: action, token: TOK[who], lang: 'en' })); }
 var L1 = 'FAC666-Line 1-SL001', L2 = 'FAC666-Line 2-SL002', L3 = 'FAC666-Line 3-SL003';
@@ -625,4 +628,16 @@ check('output of a hand-typed line saved for approval: manpower 17, half day spl
 call('rec1', 'att.save', { phone: true, rid: 'a36', date: D36, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 11 }] });
 var it36b = (call('rec1', 'm.att', { factory: '666', date: D36 }).items || []).filter(x => x.dept === L2)[0];
 check('the recorder fills the line in the app: the app attendance wins at once (not the old sheet copy)', it36b && !it36b.fromSheet && it36b.count === 11 && attSheetRows(L2, D36).length === 1, [it36b, attSheetRows(L2, D36)]);
+// ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
+if (DO_MODE) {
+  RT.commit();
+  var RT2 = require('../cloudflare/src/gas/runtime.js').createRuntime({ sql: SQLD, txn: TXN, sourceIds: {} }), diffs = [], nSheets = 0;
+  var norm = rows => JSON.stringify(trimRows(Array.from(rows || [], r => Array.from(r || [], v => v === undefined || v === null ? '' : v))));
+  ['APP'].concat(Object.keys(SOURCE_IDS).map(k => SOURCE_IDS[k])).filter((x, i, a) => a.indexOf(x) === i).forEach(id => {
+    GG.ssById(id).getSheets().forEach(sh => { nSheets++; var b = RT2.GG.ssById(id).getSheetByName(sh.getName()); if (!b || norm(sh.rows) !== norm(b.rows) || sh.maxRows !== b.maxRows || sh.maxCols !== b.maxCols) { var x = norm(sh.rows), y = b ? norm(b.rows) : ''; var i = 0; while (i < x.length && x[i] === y[i]) i++; diffs.push(id + '/' + sh.getName() + ' @' + i + ' ' + x.slice(Math.max(0, i - 40), i + 40) + ' || ' + y.slice(Math.max(0, i - 40), i + 40)); } });
+  });
+  check('DO store: a restarted runtime reads back every sheet exactly (' + nSheets + ' sheets)', !diffs.length && nSheets > 10, diffs);
+  var sortedJ = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
+  check('DO store: script properties kept', sortedJ(RT2.GG.props) === sortedJ(GG.props), [RT2.GG.props, GG.props]);
+}
 console.log(RESULTS.join('\n')); console.log('\n' + RESULTS.filter(r => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);

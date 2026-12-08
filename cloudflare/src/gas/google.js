@@ -82,6 +82,7 @@ export function createGoogle(opt = {}) {
   const tz = opt.tz === undefined ? 'Asia/Kolkata' : opt.tz;
   const appId = opt.appId || 'APP';
   const SSS = {};
+  let USE = 0;
   const isExternal = (ssId) => ssId !== appId;
 
   function Sheet(ss, name, meta) {
@@ -92,24 +93,29 @@ export function createGoogle(opt = {}) {
     this._lazy = !(meta && meta.data);
   }
   Sheet.prototype = {
-    get data() {
+    get rows() {
       if (!this._data) {
         const got = this._lazy && opt.load ? opt.load(this.ss.id, this.name) : null;
         this._data = (got && got.data) || [];
         if (got) { if (got.maxCols) this.maxCols = got.maxCols; if (got.maxRows) this.maxRows = got.maxRows; if (got.id) this.id = got.id; }
+        this._lazy = true;   // once known to the store, it can be dropped from memory and read again
+        if (opt.onLoad) opt.onLoad(this);
       }
+      this._used = ++USE;
       return this._data;
     },
     set data(v) { this._data = v; this._touch(0); },
+    // rows for code outside this file that may edit them in place (tests): the whole sheet counts as changed
+    get data() { const r = this.rows; this._touch(0); return r; },
     _touch(from) { if (opt.onChange) opt.onChange(this.ss.id, this, Math.max(0, from || 0)); },
     getName() { return this.name; }, setName(n) { this.name = n; this._touch(0); }, getSheetId() { return this.id; },
-    getLastRow() { const d = this.data; for (let i = d.length - 1; i >= 0; i--) { const r = d[i]; if (r && r.some((c) => !blank(c))) return i + 1; } return 0; },
-    getLastColumn() { let m = 0; this.data.forEach((r) => { if (!r) return; for (let j = r.length - 1; j >= 0; j--) if (!blank(r[j])) { m = Math.max(m, j + 1); break; } }); return m; },
+    getLastRow() { const d = this.rows; for (let i = d.length - 1; i >= 0; i--) { const r = d[i]; if (r && r.some((c) => !blank(c))) return i + 1; } return 0; },
+    getLastColumn() { let m = 0; this.rows.forEach((r) => { if (!r) return; for (let j = r.length - 1; j >= 0; j--) if (!blank(r[j])) { m = Math.max(m, j + 1); break; } }); return m; },
     getMaxColumns() { return this.maxCols; }, getMaxRows() { return this.maxRows; },
-    insertColumnsAfter(a, n) { this.maxCols += n; this._touch(0); }, insertRowsAfter(a, n) { this.maxRows += n; this._touch(this.data.length); },
+    insertColumnsAfter(a, n) { this.maxCols += n; this._touch(0); }, insertRowsAfter(a, n) { this.maxRows += n; this._touch(this.rows.length); },
     setFrozenRows() {}, clear() { this._data = []; this._touch(0); },
-    deleteRow(r) { this.data.splice(r - 1, 1); this._touch(r - 1); },
-    insertColumnBefore(c) { this.data.forEach((r) => { if (r) r.splice(c - 1, 0, ''); }); this.maxCols++; this._touch(0); },
+    deleteRow(r) { this.rows.splice(r - 1, 1); this._touch(r - 1); },
+    insertColumnBefore(c) { this.rows.forEach((r) => { if (r) r.splice(c - 1, 0, ''); }); this.maxCols++; this._touch(0); },
     getRange(a, b, c, d) {
       const sh = this; let r, col, nr, nc;
       if (typeof a === 'string') {
@@ -122,7 +128,7 @@ export function createGoogle(opt = {}) {
       const R = {
         setValues(v) {
           const old = before(v.length);
-          v.forEach((row, i) => { const rr = sh.data[r - 1 + i] = sh.data[r - 1 + i] || []; row.forEach((x, j) => { rr[col - 1 + j] = x; }); });
+          v.forEach((row, i) => { const rr = sh.rows[r - 1 + i] = sh.rows[r - 1 + i] || []; row.forEach((x, j) => { rr[col - 1 + j] = x; }); });
           sh._touch(r - 1);
           if (ext) external({ kind: 'values', ssId: sh.ss.id, sheet: sh.name, row: r, col, values: copyRows(v), old });
           return R;
@@ -131,7 +137,7 @@ export function createGoogle(opt = {}) {
         setFormula(f) { return R.setValues([[f]]); },
         clearContent() {
           const old = before(nr);
-          for (let i = 0; i < nr; i++) { const rr = sh.data[r - 1 + i]; if (rr) for (let j = 0; j < nc; j++) rr[col - 1 + j] = ''; }
+          for (let i = 0; i < nr; i++) { const rr = sh.rows[r - 1 + i]; if (rr) for (let j = 0; j < nc; j++) rr[col - 1 + j] = ''; }
           sh._touch(r - 1);
           if (ext) external({ kind: 'values', ssId: sh.ss.id, sheet: sh.name, row: r, col, values: Array.from({ length: nr }, () => Array(nc).fill('')), old });
           return R;
@@ -146,7 +152,7 @@ export function createGoogle(opt = {}) {
     },
   };
   function getVals(sh, r, col, nr, nc) {
-    const out = [], d = sh.data;
+    const out = [], d = sh.rows;
     for (let i = 0; i < nr; i++) { const row = d[r - 1 + i] || [], o = []; for (let j = 0; j < nc; j++) { const v = row[col - 1 + j]; o.push(v === undefined || v === null ? '' : v); } out.push(o); }
     return out;
   }
@@ -188,7 +194,7 @@ export function createGoogle(opt = {}) {
     get(id, range, o) {
       const p = parseRange(ssById(id), range), r2 = p.r2 || p.sh.getLastRow(), out = [];
       for (let r = p.r1; r <= r2; r++) {
-        const row = p.sh.data[r - 1] || [], x = [];
+        const row = p.sh.rows[r - 1] || [], x = [];
         for (let c = p.c1; c <= p.c2; c++) { let v = row[c - 1]; if (v instanceof Date) v = (o && o.valueRenderOption === 'UNFORMATTED_VALUE') ? formatDate(v, tz, 'yyyy-MM-dd') : formatDate(v, tz, 'dd-MMM-yyyy'); x.push(v === undefined || v === null ? '' : v); }
         out.push(x);
       }
@@ -200,7 +206,7 @@ export function createGoogle(opt = {}) {
       if (p.r1 - 1 + body.values.length > p.sh.maxRows) throw new Error('Range (' + range + ') exceeds grid limits. Max rows: ' + p.sh.maxRows);
       const ext = isExternal(id), nc = Math.max(1, ...body.values.map((r) => r.length));
       const old = ext ? getVals(p.sh, p.r1, p.c1, body.values.length, nc) : null;
-      body.values.forEach((row, i) => { const rr = p.sh.data[p.r1 - 1 + i] = p.sh.data[p.r1 - 1 + i] || []; row.forEach((v, j) => { if (v !== null) rr[p.c1 - 1 + j] = v; }); });
+      body.values.forEach((row, i) => { const rr = p.sh.rows[p.r1 - 1 + i] = p.sh.rows[p.r1 - 1 + i] || []; row.forEach((v, j) => { if (v !== null) rr[p.c1 - 1 + j] = v; }); });
       p.sh._touch(p.r1 - 1);
       if (ext) external({ kind: 'values', ssId: id, sheet: p.sh.name, row: p.r1, col: p.c1, values: copyRows(body.values), old, input: (o && o.valueInputOption) || 'RAW' });
       return {};
@@ -210,7 +216,7 @@ export function createGoogle(opt = {}) {
       (body.ranges || []).forEach((rg) => {
         const p = parseRange(ssById(id), rg), r2 = p.r2 || p.sh.getLastRow(); if (r2 < p.r1) return;
         const ext = isExternal(id), old = ext ? getVals(p.sh, p.r1, p.c1, r2 - p.r1 + 1, p.c2 - p.c1 + 1) : null;
-        for (let x = p.r1; x <= r2; x++) { const row = p.sh.data[x - 1]; if (row) for (let c = p.c1; c <= p.c2; c++) row[c - 1] = ''; }
+        for (let x = p.r1; x <= r2; x++) { const row = p.sh.rows[x - 1]; if (row) for (let c = p.c1; c <= p.c2; c++) row[c - 1] = ''; }
         p.sh._touch(p.r1 - 1);
         if (ext) external({ kind: 'values', ssId: id, sheet: p.sh.name, row: p.r1, col: p.c1, values: old.map((r) => r.map(() => '')), old });
       });
@@ -218,7 +224,7 @@ export function createGoogle(opt = {}) {
     },
     append(body, id, range, o) {
       const p = parseRange(ssById(id), range), r = p.sh.getLastRow() + 1;
-      body.values.forEach((row, i) => { const rr = p.sh.data[r - 1 + i] = []; row.forEach((v, j) => { rr[p.c1 - 1 + j] = v; }); });
+      body.values.forEach((row, i) => { const rr = p.sh.rows[r - 1 + i] = []; row.forEach((v, j) => { rr[p.c1 - 1 + j] = v; }); });
       p.sh._touch(r - 1);
       if (isExternal(id)) external({ kind: 'append', ssId: id, sheet: p.sh.name, row: r, col: p.c1, values: copyRows(body.values), input: (o && o.valueInputOption) || 'RAW' });
       return {};
@@ -234,14 +240,14 @@ export function createGoogle(opt = {}) {
         const ss = ssById(id);
         (body.requests || []).forEach((q) => {
           if (q.appendDimension) {
-            const sh = shById(ss, q.appendDimension.sheetId); sh.maxRows += q.appendDimension.length; sh._touch(sh.data.length);
+            const sh = shById(ss, q.appendDimension.sheetId); sh.maxRows += q.appendDimension.length; sh._touch(sh.rows.length);
             if (isExternal(id)) external({ kind: 'appendRows', ssId: id, sheet: sh.name, length: q.appendDimension.length });
             return;
           }
           if (q.deleteDimension) {
             const g = q.deleteDimension.range, sh = shById(ss, g.sheetId);
             const old = isExternal(id) ? getVals(sh, g.startIndex + 1, 1, g.endIndex - g.startIndex, Math.max(1, sh.getLastColumn())) : null;
-            for (let i = g.endIndex - 1; i >= g.startIndex; i--) sh.data.splice(i, 1);
+            for (let i = g.endIndex - 1; i >= g.startIndex; i--) sh.rows.splice(i, 1);
             sh._touch(g.startIndex);
             if (isExternal(id)) external({ kind: 'deleteRows', ssId: id, sheet: sh.name, start: g.startIndex, end: g.endIndex, old });
           }
@@ -293,5 +299,10 @@ export function createGoogle(opt = {}) {
     Logger: { log() {} },
     ScriptApp: { getProjectTriggers() { return []; }, newTrigger() { return { timeBased() { return this; }, after() { return this; }, everyMinutes() { return this; }, create() { return {}; } }; }, deleteTrigger() {} },
   };
-  return { services, ssById, APP, parseRange, props };
+  // sheets whose rows are in memory now (the caller drops the least used ones when memory gets full)
+  function loadedSheets() { const out = []; Object.keys(SSS).forEach((id) => { const ss = SSS[id]; if (ss._sheets) ss._sheets.forEach((s) => { if (s._data) out.push(s); }); }); return out; }
+  function unload(sh) { sh._data = null; sh._lazy = true; }   // only sheets already in the store
+  // forget a spreadsheet's sheet list (the store got new sheets from a sync)
+  function reset(ssId) { if (SSS[ssId]) SSS[ssId]._sheets = null; }
+  return { services, ssById, APP, parseRange, props, loadedSheets, unload, reset };
 }
