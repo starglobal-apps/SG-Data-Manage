@@ -74,7 +74,16 @@ global.ContentService = { createTextOutput: s => ({ _s: s, setMimeType() { retur
 global.Logger = { log() {} }; global.ScriptApp = { getProjectTriggers() { throw new Error('no triggers'); } };
 global.Sheets = Sheets;
 // ---------- load the server ----------
-fs.readdirSync('gas').filter(f => f.endsWith('.js') && f !== 'Sources.js').sort().forEach(f => vm.runInThisContext(fs.readFileSync('gas/' + f, 'utf8'), { filename: f }));
+// BACKEND=do: the same gas code as the Cloudflare Durable Object runs it (cloudflare/src/gas/bundle.js on the Google
+// services of cloudflare/src/gas/google.js); otherwise the gas files straight on the fakes above.
+var DO_MODE = process.env.BACKEND === 'do';
+if (DO_MODE) {
+  var GG = require('../cloudflare/src/gas/google.js').createGoogle({ tz: 'Asia/Kolkata' });
+  ssById = GG.ssById; APP = GG.APP; PROPS = GG.props; Sheets = GG.services.Sheets;
+  Object.assign(global, GG.services);
+  var GAS = require('../cloudflare/src/gas/bundle.js').createGas({ services: GG.services, SOURCE_IDS: {} });
+  GAS.names.forEach(n => { var d = Object.getOwnPropertyDescriptor(globalThis, n); if (d && !d.configurable) return; Object.defineProperty(globalThis, n, { get: () => GAS.get(n), set: v => GAS.set(n, v), configurable: true }); });
+} else fs.readdirSync('gas').filter(f => f.endsWith('.js') && f !== 'Sources.js').sort().forEach(f => vm.runInThisContext(fs.readFileSync('gas/' + f, 'utf8'), { filename: f }));
 // fake source ids: the test never needs (or touches) the real spreadsheets
 globalThis.SOURCE_IDS = {}; ['ATT', 'STITCH117', 'PACKING', 'ENDLINE', 'LOADING', 'ALLORDER', 'COST', 'PLAN', 'CUTTING'].forEach(k => { SOURCE_IDS[k] = 'fake_' + k; });
 globalThis.nowHm_ = () => '18:00';   // the tests save today's output after the day (output opens 30 min before the line's work ends)
