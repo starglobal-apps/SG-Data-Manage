@@ -33,6 +33,7 @@ export const serialToDate = (n) => new Date(Math.round((n - 25569) * 86400000 - 
 function findSheet(list, name) { const k = name.trim().toLowerCase(); return list.find((s) => s.title === name) || list.find((s) => s.title.trim().toLowerCase() === k) || null; }
 
 export function createCore({ sql, txn, env, fetchImpl }) {
+  const fetchFn = fetchImpl || ((...a) => fetch(...a));
   const store = createStore(sql);
   store.init();
   let rt = null, api = null;
@@ -168,6 +169,27 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     return { ms: Date.now() - t, memMB: Math.round(r.memBytes() / 1048576), att: part(res.att), out: part(res.out), pms: part(res.pms), rev: part(res.rev),
              loaded: r.GG.loadedSheets().map((s) => s.ss.id.slice(0, 6) + '/' + s.name) };
   }
+  // every active user's m.all: Apps Script (with a token made here — same TOKEN_SECRET) against this copy, field by field.
+  // The copy is refreshed from Google first. Only the differences are returned (no data).
+  async function compareAll(date, build) {
+    await refreshAll();
+    const r = runtime(), G = r.GAS, out = [];
+    const users = G.get('usersRows_')().filter((u) => G.get('isTrue_')(u.active));
+    const day = date || G.get('todayStr_')();
+    for (const u of users) {
+      const facs = String(u.factory || '') ? [String(u.factory)] : ['666', '117'];
+      for (const f of facs) {
+        const body = JSON.stringify({ action: 'm.all', token: G.get('makeToken_')(String(u.user_id)), date: day, factory: f, lang: 'en', b: build || '' });
+        let theirs = null, err = '';
+        try { const res = await fetchFn(env.APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow' }); theirs = JSON.parse(await res.text()); } catch (e) { err = 'Apps Script: ' + String(e.message || e).slice(0, 120); }
+        const d = [];
+        if (theirs) { let mine = null; try { mine = JSON.parse(r.handle(body)); } catch (e) { d.push('ERROR here ' + String(e && e.stack || e).slice(0, 300)); } if (mine) diff(theirs, mine, '', d); }
+        out.push({ user: u.user_id, role: u.role, factory: f, same: !err && !d.length, error: err, diffs: d.slice(0, 25) });
+      }
+    }
+    store.kvPut('compare:last', JSON.stringify({ at: new Date().toISOString(), day, out }));
+    return { day, same: out.filter((x) => x.same).length, total: out.length, out };
+  }
   function shadowReport() {
     return { count: JSON.parse(store.kvGet('shadow:count') || 'null'), last: JSON.parse(store.kvGet('shadow:last') || 'null'), lastDiff: JSON.parse(store.kvGet('shadow:lastdiff') || 'null') };
   }
@@ -180,5 +202,5 @@ export function createCore({ sql, txn, env, fetchImpl }) {
 
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, tryAll, sheetsApi };
+  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
 }
