@@ -132,7 +132,9 @@ async function refresh(env, key, token, v, ver, ctx) {
     // shadow check (before the switch to Cloudflare): the Durable Object works out the same reply and compares, in the background
     if (env.APP && ctx && cacheable(text)) {
       const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
-      ctx.waitUntil(stub.fetch('https://do/internal/shadow', { method: 'POST', body: JSON.stringify({ body: allBody(token, v), reply: text }) }).catch(() => {}));
+      const count = (k) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1').bind(k).run().catch(() => {});
+      ctx.waitUntil(stub.fetch('https://do/internal/shadow', { method: 'POST', body: JSON.stringify({ body: allBody(token, v), reply: text }) })
+        .then((r) => count(r.ok ? 'shadow_sent' : 'shadow_fail'), () => count('shadow_fail')));
     }
     if (!cacheable(text)) {
       await db.prepare('DELETE FROM payload_cache WHERE k = ?').bind(key).run();
@@ -344,6 +346,14 @@ export default {
     if (url.pathname.startsWith('/admin/')) {
       const k = url.searchParams.get('k') || '';
       if (!k || (await sha(k)) !== ADMIN_KEY_SHA || !env.APP) return new Response('Not found', { status: 404 });
+      if (url.pathname === '/admin/worker') {   // the Worker's own numbers: m.all copies, views, shadow checks sent
+        await ensureSchema(env.DB);
+        const now = Date.now();
+        const pc = await env.DB.prepare('SELECT COUNT(DISTINCT k) AS n, MAX(at) AS last FROM payload_cache').first();
+        const lv = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(at) AS last FROM last_view WHERE at > ?').bind(now - 3600000).first();
+        const sh = await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('shadow_sent', 'shadow_fail', 'ver')").all();
+        return reply(JSON.stringify({ copies: pc.n, lastCopyMinAgo: pc.last ? Math.round((now - pc.last) / 60000) : null, viewsLastHour: lv.n, lastViewMinAgo: lv.last ? Math.round((now - lv.last) / 60000) : null, meta: sh.results }));
+      }
       const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
       return stub.fetch(request);
     }
