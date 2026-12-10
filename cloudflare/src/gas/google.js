@@ -167,7 +167,7 @@ export function createGoogle(opt = {}) {
     },
     set sheets(v) { this._sheets = v; },
     getId() { return this.id; }, getName() { return this.name; }, getSheets() { return this.sheets.slice(); },
-    getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; },
+    getSheetByName(n) { const k = String(n).trim().toLowerCase(); return this.sheets.find((s) => s.name === n) || this.sheets.find((s) => s.name.trim().toLowerCase() === k) || null; },
     insertSheet(n) { const s = new Sheet(this, n, { data: [] }); this.sheets.push(s); s._touch(0); return s; },
     deleteSheet(s) { this.sheets = this.sheets.filter((x) => x !== s); if (opt.onDelete) opt.onDelete(this.id, s.name); },
     setActiveSheet() {}, moveActiveSheet() {},

@@ -29,6 +29,9 @@ const looksDate = (s) => /^\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4}/.test(s) || /^\d{1,
 // a date cell as SpreadsheetApp.getValues() gives it: a Date (serial days from 30 Dec 1899, sheet time zone IST)
 export const serialToDate = (n) => new Date(Math.round((n - 25569) * 86400000 - IST_MS));
 
+// a sheet by the name the code uses: exact, else ignoring case and outer spaces (as Google ranges do)
+function findSheet(list, name) { const k = name.trim().toLowerCase(); return list.find((s) => s.title === name) || list.find((s) => s.title.trim().toLowerCase() === k) || null; }
+
 export function createCore({ sql, txn, env, fetchImpl }) {
   const store = createStore(sql);
   store.init();
@@ -38,7 +41,11 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   const appId = () => store.kvGet('cfg:app_sheet_id') || '';
 
   function runtime() {
-    if (!rt) rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP' });
+    if (!rt) {
+      rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP' });
+      // APP SUMMARY (overrides.js summaryAgg_): "01/10/2026" is month first only in a US-locale app spreadsheet
+      rt.GAS.set('SUMMARY_DMY_', !/^en_US$/.test(store.kvGet('cfg:app_locale') || 'en_US'));
+    }
     return rt;
   }
   function dropRuntime() { rt = null; }
@@ -52,7 +59,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       if (!id) { out.sources.push({ key: k, ok: false, error: 'id missing in SOURCE_IDS' }); continue; }
       try {
         const m = await g.meta(id), have = m.sheets.map((s) => s.title);
-        out.sources.push({ key: k, ok: true, title: m.title, locale: m.locale, timeZone: m.timeZone, missing: want.filter((w) => have.indexOf(w) < 0) });
+        out.sources.push({ key: k, ok: true, title: m.title, locale: m.locale, timeZone: m.timeZone, missing: want.filter((w) => !findSheet(m.sheets, w)) });
       } catch (e) { out.sources.push({ key: k, ok: false, error: String(e.message || e).slice(0, 200) }); }
     }
     return out;
@@ -66,9 +73,9 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     if (!want) throw new Error('Unknown source ' + src);
     const m = await g.meta(id), done = [];
     for (const name of want) {
-      const sp = m.sheets.find((s) => s.title === name);
+      const sp = findSheet(m.sheets, name);
       if (!sp) { done.push({ sheet: name, error: 'not in the spreadsheet' }); continue; }
-      const range = "'" + name.replace(/'/g, "''") + "'!A1:" + colLetter(Math.max(1, sp.cols));
+      const range = "'" + sp.title.replace(/'/g, "''") + "'!A1:" + colLetter(Math.max(1, sp.cols));   // stored under the name the code uses
       let rows;
       if (isApp && name !== 'MASTER DATA') {
         // date cells as Dates (what SpreadsheetApp gives the code): serial number + a date-looking display text
@@ -83,6 +90,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       done.push({ sheet: name, rows: rows.length, cols: sp.cols });
       rows = null;
     }
+    if (isApp && m.locale) store.kvPut('cfg:app_locale', m.locale);   // DATEVALUE of the APP SUMMARY formulas follows it
     dropRuntime();   // the next call reads the new copy
     store.kvPut('copy:' + src, JSON.stringify({ at: Date.now(), sheets: done }));
     return { src, title: m.title, sheets: done };
