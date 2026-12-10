@@ -1,0 +1,105 @@
+// do-core.js — what the Durable Object (app-do.js) does, without Cloudflare-only imports (node tests use it as is).
+//   runtime()            the gas code on the store (gas/runtime.js), made once per Durable Object life
+//   check()              which source spreadsheets the service account can open (sharing done right?)
+//   copy(src)            first full copy of a spreadsheet's sheets from Google into the store
+//   status()             what is in the store: sheets, rows, outbox
+import { createRuntime } from './gas/runtime.js';
+import { createStore } from './gas/store.js';
+import { createSheetsApi, colLetter } from './google/sheets-api.js';
+
+// sheets of each source spreadsheet the gas code reads (gas/Import.js IMPORT_JOBS, CFG.FINAL_TARGETS, Target.js, Defects.js)
+export const SOURCE_SHEETS = {
+  ATT: [' karigar att_666', 'OT att', '117', 'Data'],
+  STITCH117: ['FAC117-Stitching Output'],
+  PACKING: ['Finishing_Res'],
+  ENDLINE: ['Quality Endline data', 'Defect validation'],
+  LOADING: ['loading_chalaan', 'Unloading_chalaan'],
+  ALLORDER: ['All Orders'],
+  PLAN: ['Making Plan Response for Production'],
+  CUTTING: ['cutting data_R'],
+  COST: ['Making Bulletin Data'],
+};
+// the gas code reads the bulletin with dates as serial numbers (Target.js); everything else with dates as text
+const DATES_AS = { COST: 'SERIAL_NUMBER' };
+// app spreadsheet sheets the app uses (APP SUMMARY is worked out by overrides.js summaryAgg_, not copied)
+export const APP_SHEETS = ['USERS', 'SETTINGS', 'ATTENDANCE', 'OUTPUT', 'MASTER DATA'];
+
+const IST_MS = 5.5 * 3600000;
+const looksDate = (s) => /^\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4}/.test(s) || /^\d{1,2}[ -][A-Za-z]{3}/.test(s) || /^[A-Za-z]{3,9},? \d/.test(s) || /^\d{1,2}:\d{2}/.test(s);
+// a date cell as SpreadsheetApp.getValues() gives it: a Date (serial days from 30 Dec 1899, sheet time zone IST)
+export const serialToDate = (n) => new Date(Math.round((n - 25569) * 86400000 - IST_MS));
+
+export function createCore({ sql, txn, env, fetchImpl }) {
+  const store = createStore(sql);
+  store.init();
+  let rt = null, api = null;
+  const sourceIds = () => { try { return JSON.parse(env.SOURCE_IDS || '{}'); } catch (e) { return {}; } };
+  const sheetsApi = () => api || (api = createSheetsApi(env.GOOGLE_SA_KEY, { fetch: fetchImpl }));
+  const appId = () => store.kvGet('cfg:app_sheet_id') || '';
+
+  function runtime() {
+    if (!rt) rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP' });
+    return rt;
+  }
+  function dropRuntime() { rt = null; }
+
+  async function check() {
+    const g = sheetsApi(), ids = sourceIds(), out = { email: '', sources: [] };
+    out.email = g.email();
+    const list = Object.keys(SOURCE_SHEETS).map((k) => [k, ids[k], SOURCE_SHEETS[k]]);
+    if (appId()) list.push(['APP', appId(), APP_SHEETS.concat(['APP SUMMARY'])]);
+    for (const [k, id, want] of list) {
+      if (!id) { out.sources.push({ key: k, ok: false, error: 'id missing in SOURCE_IDS' }); continue; }
+      try {
+        const m = await g.meta(id), have = m.sheets.map((s) => s.title);
+        out.sources.push({ key: k, ok: true, title: m.title, locale: m.locale, timeZone: m.timeZone, missing: want.filter((w) => have.indexOf(w) < 0) });
+      } catch (e) { out.sources.push({ key: k, ok: false, error: String(e.message || e).slice(0, 200) }); }
+    }
+    return out;
+  }
+
+  // full copy of the wanted sheets of one spreadsheet (src: a SOURCE_IDS key, or 'APP')
+  async function copy(src) {
+    const g = sheetsApi(), isApp = src === 'APP', id = isApp ? appId() : sourceIds()[src];
+    if (!id) throw new Error('No spreadsheet id for ' + src);
+    const want = isApp ? APP_SHEETS : SOURCE_SHEETS[src];
+    if (!want) throw new Error('Unknown source ' + src);
+    const m = await g.meta(id), done = [];
+    for (const name of want) {
+      const sp = m.sheets.find((s) => s.title === name);
+      if (!sp) { done.push({ sheet: name, error: 'not in the spreadsheet' }); continue; }
+      const range = "'" + name.replace(/'/g, "''") + "'!A1:" + colLetter(Math.max(1, sp.cols));
+      let rows;
+      if (isApp && name !== 'MASTER DATA') {
+        // date cells as Dates (what SpreadsheetApp gives the code): serial number + a date-looking display text
+        const [raw, shown] = await g.batchGet(id, [range], { render: 'UNFORMATTED_VALUE', dates: 'SERIAL_NUMBER' }).then(async (a) => [a[0], (await g.batchGet(id, [range], { render: 'FORMATTED_VALUE' }))[0]]);
+        rows = raw.map((r, i) => r.map((v, j) => (typeof v === 'number' && shown[i] && typeof shown[i][j] === 'string' && looksDate(shown[i][j].trim()) ? serialToDate(v) : v)));
+      } else {
+        rows = await g.get(id, range, { render: 'UNFORMATTED_VALUE', dates: isApp ? 'FORMATTED_STRING' : (DATES_AS[src] || 'FORMATTED_STRING') });
+      }
+      const sid = isApp ? 'APP' : id;
+      txn(() => { store.drop(sid, name); store.putRows(sid, name, 0, rows, { maxRows: sp.rows, maxCols: sp.cols, sid: sp.sheetId }); });
+      store.run('UPDATE sheets SET ord = ? WHERE ss = ? AND name = ?', sp.index, sid, name);
+      done.push({ sheet: name, rows: rows.length, cols: sp.cols });
+      rows = null;
+    }
+    dropRuntime();   // the next call reads the new copy
+    store.kvPut('copy:' + src, JSON.stringify({ at: Date.now(), sheets: done }));
+    return { src, title: m.title, sheets: done };
+  }
+
+  function status() {
+    const sheets = store.all('SELECT ss, name, nrows, max_rows, max_cols, at FROM sheets ORDER BY ss, ord');
+    const ids = sourceIds(), keyOf = {}; Object.keys(ids).forEach((k) => { keyOf[ids[k]] = k; });
+    return {
+      app: appId() ? 'set' : 'not set',
+      sheets: sheets.map((s) => ({ src: s.ss === 'APP' ? 'APP' : (keyOf[s.ss] || '?'), sheet: s.name, rows: s.nrows, at: s.at ? new Date(s.at).toISOString() : '' })),
+      outbox: store.outCount(),
+      memMB: rt ? Math.round(rt.memBytes() / 1048576) : 0,
+    };
+  }
+
+  function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
+
+  return { store, runtime, dropRuntime, check, copy, status, setApp, sheetsApi };
+}

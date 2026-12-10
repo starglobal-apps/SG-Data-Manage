@@ -17,6 +17,15 @@ database_name = "sg-data-manage"
 # Paste the Database ID of the D1 database "sg-data-manage" here (Cloudflare dashboard -> Storage & Databases -> D1).
 database_id = "e8ffbd22-9bcb-4253-812b-57e33dd1d136"
 
+# The app's data + the gas code (cloudflare/src/app-do.js). SQLite-backed: the only kind on Workers Free.
+[[durable_objects.bindings]]
+name = "APP"
+class_name = "AppDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AppDO"]
+
 # Daily clean-up (UTC) of cached copies nobody asked for in a week.
 [triggers]
 crons = ["23 21 * * *"]

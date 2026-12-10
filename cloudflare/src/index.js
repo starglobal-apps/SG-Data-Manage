@@ -7,7 +7,12 @@
 //    so all business rules and the Google Sheet stay exactly where they are.
 // Request / response format is the Apps Script doPost API: POST {"action": "...", "token": "...", ...} -> {"ok": ...}.
 
+export { AppDO } from './app-do.js';
+
 const CACHED_ACTION = 'm.all';
+// /admin/* (copy from Google, status of the Durable Object): only with the key whose SHA-256 is this (the key itself is
+// never in the repo). The Durable Object is not used by the phone yet.
+const ADMIN_KEY_SHA = 'd7eb78c86a5dde00a038b7ddfa742cdfc95f1c626d1ee542614b88c1bea6f88e';
 // Calls that only read. Any other call may change data, so it bumps the global data version.
 const READ_ACTIONS = new Set([
   'ping', 'login', 'me', 'masters', 'm.all', 'm.att', 'm.out', 'm.pms', 'm.pmsFind', 'm.outDay', 'm.reviewReport', 'm.srnReport', 'm.pdr', 'm.sentRows', 'm.warm',
@@ -329,6 +334,14 @@ async function pushStatus(env, text) {
 export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/admin/')) {
+      const k = url.searchParams.get('k') || '';
+      if (!k || (await sha(k)) !== ADMIN_KEY_SHA || !env.APP) return new Response('Not found', { status: 404 });
+      const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
+      return stub.fetch(request);
+    }
 
     let bodyText = '';
     if (request.method === 'GET') {
