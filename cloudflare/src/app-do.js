@@ -24,6 +24,7 @@ export class AppDO {
       if (p === 'copy') return json(await this.core.copy(String(u.searchParams.get('src') || '')));
       if (p === 'refresh') return json(await this.core.refreshAll());
       if (p === 'shadow') return json(this.core.shadowReport());
+      if (p === 'try') return json(this.core.tryAll(u.searchParams.get('user') || '', u.searchParams.get('factory') || '666', u.searchParams.get('date') || ''));
       if (p === 'prop' && request.method === 'POST') { const b = await request.json(); return json(this.core.setProp(b.name, b.value)); }
       // from the Worker itself (not /admin): an m.all request + what Apps Script answered
       if (u.pathname === '/internal/shadow' && request.method === 'POST') { const b = await request.json(); return json(this.core.shadow(b.body, b.reply)); }

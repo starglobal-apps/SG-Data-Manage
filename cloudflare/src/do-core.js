@@ -157,6 +157,16 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     if (out.length) store.kvPut('shadow:lastdiff', JSON.stringify(rec));
     return rec;
   }
+  // m.all for one user from the copy (admin check: errors, time, memory) — only sizes are returned, no data
+  function tryAll(userId, factory, date) {
+    const t = Date.now(), r = runtime();
+    const user = r.GAS.get('usersRows_')().filter((u) => String(u.user_id) === userId)[0];
+    if (!user) return { ok: false, error: 'no such user' };
+    const res = r.run('mAllBuild_', factory, date || r.GAS.get('todayStr_')(), user);
+    const part = (x) => (x ? (x.ok === false ? 'ERROR ' + x.message : JSON.stringify(x).length + ' bytes') : 'none');
+    return { ms: Date.now() - t, memMB: Math.round(r.memBytes() / 1048576), att: part(res.att), out: part(res.out), pms: part(res.pms), rev: part(res.rev),
+             loaded: r.GG.loadedSheets().map((s) => s.ss.id.slice(0, 6) + '/' + s.name) };
+  }
   function shadowReport() {
     return { count: JSON.parse(store.kvGet('shadow:count') || 'null'), last: JSON.parse(store.kvGet('shadow:last') || 'null'), lastDiff: JSON.parse(store.kvGet('shadow:lastdiff') || 'null') };
   }
@@ -169,5 +179,5 @@ export function createCore({ sql, txn, env, fetchImpl }) {
 
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, sheetsApi };
+  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, tryAll, sheetsApi };
 }
