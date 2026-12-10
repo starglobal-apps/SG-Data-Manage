@@ -72,6 +72,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     const want = isApp ? APP_SHEETS : SOURCE_SHEETS[src];
     if (!want) throw new Error('Unknown source ' + src);
     const m = await g.meta(id), done = [];
+    let anyChange = false;
     for (const name of want) {
       const sp = findSheet(m.sheets, name);
       if (!sp) { done.push({ sheet: name, error: 'not in the spreadsheet' }); continue; }
@@ -85,15 +86,28 @@ export function createCore({ sql, txn, env, fetchImpl }) {
         rows = await g.get(id, range, { render: 'UNFORMATTED_VALUE', dates: isApp ? 'FORMATTED_STRING' : (DATES_AS[src] || 'FORMATTED_STRING') });
       }
       const sid = isApp ? 'APP' : id;
-      txn(() => { store.drop(sid, name); store.putRows(sid, name, 0, rows, { maxRows: sp.rows, maxCols: sp.cols, sid: sp.sheetId }); });
-      store.run('UPDATE sheets SET ord = ? WHERE ss = ? AND name = ?', sp.index, sid, name);
-      done.push({ sheet: name, rows: rows.length, cols: sp.cols });
+      let changed = 0;
+      txn(() => { changed = store.replaceRows(sid, name, rows, { maxRows: sp.rows, maxCols: sp.cols, sid: sp.sheetId, ord: sp.index }); });
+      if (changed) anyChange = true;
+      done.push({ sheet: name, rows: rows.length, cols: sp.cols, changed });
       rows = null;
     }
     if (isApp && m.locale) store.kvPut('cfg:app_locale', m.locale);   // DATEVALUE of the APP SUMMARY formulas follows it
-    dropRuntime();   // the next call reads the new copy
+    if (anyChange) dropRuntime();   // the next call reads the new copy (and builds its caches again)
     store.kvPut('copy:' + src, JSON.stringify({ at: Date.now(), sheets: done }));
-    return { src, title: m.title, sheets: done };
+    return { src, title: m.title, sheets: done, changed: anyChange };
+  }
+
+  // every source + the app sheets again (only changed parts are written); one source failing does not stop the others
+  async function refreshAll() {
+    const t = Date.now(), out = [];
+    for (const k of Object.keys(SOURCE_SHEETS).concat(appId() ? ['APP'] : [])) {
+      if (!sourceIds()[k] && k !== 'APP') continue;
+      try { const r = await copy(k); out.push(k + (r.changed ? ' changed' : '')); } catch (e) { out.push(k + ' ERROR ' + String(e.message || e).slice(0, 120)); }
+    }
+    const res = { at: new Date().toISOString(), ms: Date.now() - t, done: out };
+    store.kvPut('sync:last', JSON.stringify(res));
+    return res;
   }
 
   function status() {
@@ -103,11 +117,57 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       app: appId() ? 'set' : 'not set',
       sheets: sheets.map((s) => ({ src: s.ss === 'APP' ? 'APP' : (keyOf[s.ss] || '?'), sheet: s.name, rows: s.nrows, at: s.at ? new Date(s.at).toISOString() : '' })),
       outbox: store.outCount(),
+      lastSync: JSON.parse(store.kvGet('sync:last') || 'null'),
+      autoSync: store.kvGet('cfg:autosync') || 'off',
       memMB: rt ? Math.round(rt.memBytes() / 1048576) : 0,
     };
   }
 
+  // shadow check: the same m.all the phone got from Apps Script, worked out here from the copy, compared field by field.
+  // Fields that differ by nature (time of the reply, cache flags) are left out. The result is kept for /admin/shadow.
+  const SKIP = { at: 1, cached: 1, ms: 1 };
+  function diff(a, b, path, out) {
+    if (out.length >= 40) return;
+    if (a === b) return;
+    if (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-9) return;
+    if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
+      if (Array.isArray(a)) {
+        if (a.length !== b.length) out.push(path + ' length ' + a.length + ' vs ' + b.length);
+        for (let i = 0; i < Math.min(a.length, b.length); i++) diff(a[i], b[i], path + '[' + i + ']', out);
+      } else {
+        const ks = new Set(Object.keys(a).concat(Object.keys(b)));
+        for (const k of ks) { if (SKIP[k]) continue; if (!(k in a) || !(k in b)) { out.push(path + '.' + k + (k in a ? ' only in Apps Script' : ' only here')); continue; } diff(a[k], b[k], path + '.' + k, out); }
+      }
+      return;
+    }
+    out.push(path + ': ' + JSON.stringify(a).slice(0, 80) + ' vs ' + JSON.stringify(b).slice(0, 80));
+  }
+  function shadow(body, reply) {
+    const t = Date.now();
+    let mine, theirs, out = [];
+    try { theirs = JSON.parse(reply); } catch (e) { return { skipped: 'reply not JSON' }; }
+    try { mine = JSON.parse(runtime().handle(body)); } catch (e) { out.push('ERROR ' + String(e && e.stack || e).slice(0, 300)); }
+    if (mine) diff(theirs, mine, '', out);
+    const ms = Date.now() - t, req = (() => { try { const b = JSON.parse(body); return { action: b.action, date: b.date, factory: b.factory }; } catch (e) { return {}; } })();
+    const c = JSON.parse(store.kvGet('shadow:count') || '{"same":0,"diff":0}');
+    c[out.length ? 'diff' : 'same']++;
+    store.kvPut('shadow:count', JSON.stringify(c));
+    const rec = { at: new Date().toISOString(), req, ms, diffs: out };
+    store.kvPut('shadow:last', JSON.stringify(rec));
+    if (out.length) store.kvPut('shadow:lastdiff', JSON.stringify(rec));
+    return rec;
+  }
+  function shadowReport() {
+    return { count: JSON.parse(store.kvGet('shadow:count') || 'null'), last: JSON.parse(store.kvGet('shadow:last') || 'null'), lastDiff: JSON.parse(store.kvGet('shadow:lastdiff') || 'null') };
+  }
+  // a script property the gas code keeps (e.g. TOKEN_SECRET, so the phones' logins stay valid here)
+  function setProp(name, value) {
+    if (!/^[A-Z_]{3,40}$/.test(String(name)) || !value) throw new Error('Bad property');
+    store.kvPut('prop:' + name, String(value)); dropRuntime();
+    return { ok: true };
+  }
+
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, check, copy, status, setApp, sheetsApi };
+  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, sheetsApi };
 }

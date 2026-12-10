@@ -71,6 +71,17 @@ check('bulletin dates kept as serial numbers (what Target.js reads)', typeof bl[
 check('serialToDate is the inverse of the sheet serial (IST)', serialToDate(toSerial(D1)).getTime() === D1.getTime());
 const md = G.get('getSS_')().getSheetByName('MASTER DATA').getRange(3, 1).getValue();
 check('MASTER DATA copied as text', md === '["08-Dec-2026",666]', md);
+// refresh: nothing changed in Google -> nothing written; one cell changed -> one chunk written, the code sees it
+const w0 = sql.db.prepare("SELECT COUNT(*) AS n FROM chunks").get().n;
+const r0 = await core.refreshAll();
+check('refresh with no change in Google: no sheet reported changed', r0.done.every((x) => !/changed|ERROR/.test(x)), r0);
+GOOGLE[ids.ATT].sheets[' karigar att_666'][1][3] = 'FAC117';
+const rf1 = await core.refreshAll();
+const kg2 = core.runtime().GG.services.Sheets.Spreadsheets.Values.get(ids.ATT, "' karigar att_666'!D2", { valueRenderOption: 'UNFORMATTED_VALUE' }).values;
+check('refresh after one cell changed: only ATT changed, the code reads the new value', rf1.done.filter((x) => /changed/.test(x)).join() === 'ATT changed' && kg2[0][0] === 'FAC117' && sql.db.prepare("SELECT COUNT(*) AS n FROM chunks").get().n === w0, [rf1, kg2]);
+GOOGLE[ids.ATT].sheets[' karigar att_666'].pop();
+await core.refreshAll();
+check('refresh after a row was deleted in Google: the copy has one row less', core.status().sheets.find((s) => s.sheet === ' karigar att_666').rows === 1);
 // a sheet the robot cannot open
 const ids2 = Object.assign({}, ids, { PLAN: 'notSharedxxxxxxxxxxxxxxxxxx' });
 const core2 = createCore({ sql: nodeSql(DatabaseSync), txn: (f) => f(), env: Object.assign({}, env, { SOURCE_IDS: JSON.stringify(ids2) }), fetchImpl: fakeFetch });

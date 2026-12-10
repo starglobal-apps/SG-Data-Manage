@@ -125,10 +125,15 @@ async function readCache(db, key) {
 }
 
 /** Loads a fresh payload from Apps Script and stores it (lock already taken). Returns the Apps Script text. */
-async function refresh(env, key, token, v, ver) {
+async function refresh(env, key, token, v, ver, ctx) {
   const db = env.DB;
   try {
     const text = await upstream(env, allBody(token, v));
+    // shadow check (before the switch to Cloudflare): the Durable Object works out the same reply and compares, in the background
+    if (env.APP && ctx && cacheable(text)) {
+      const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
+      ctx.waitUntil(stub.fetch('https://do/internal/shadow', { method: 'POST', body: JSON.stringify({ body: allBody(token, v), reply: text }) }).catch(() => {}));
+    }
     if (!cacheable(text)) {
       await db.prepare('DELETE FROM payload_cache WHERE k = ?').bind(key).run();
       return text;
@@ -178,7 +183,7 @@ async function cachedAll(env, ctx, req) {
       }
       await takeLock(db, key);
     }
-    const text = await refresh(env, key, token, v, c.gver);
+    const text = await refresh(env, key, token, v, c.gver, ctx);
     return reply(text, { 'X-Cache': 'MISS', 'X-Cache-Age': '0' });
   }
 
@@ -186,19 +191,19 @@ async function cachedAll(env, ctx, req) {
     const stale = isStale(c);
     if (stale) {
       ctx.waitUntil((async () => {
-        if (await takeLock(db, key)) await refresh(env, key, token, v, c.gver);
+        if (await takeLock(db, key)) await refresh(env, key, token, v, c.gver, ctx);
       })().catch(() => {}));
     }
     return reply(c.parts.map((p) => p.data).join(''), { 'X-Cache': stale ? 'STALE' : 'HIT', 'X-Cache-Age': String(ageOf(c.parts)) });
   }
 
   await takeLock(db, key);   // a background refresh started meanwhile simply finds the lock and skips
-  const text = await refresh(env, key, token, v, c.gver);
+  const text = await refresh(env, key, token, v, c.gver, ctx);
   return reply(text, { 'X-Cache': 'MISS', 'X-Cache-Age': '0' });
 }
 
 /** After a save: refresh the saver's own last view right away (version was already bumped). */
-async function refreshSaver(env, token) {
+async function refreshSaver(env, token, ctx) {
   if (!token) return;
   const db = env.DB;
   const v = await db.prepare('SELECT date, factory, lang, b FROM last_view WHERE tk = ?').bind(await sha(token)).first();
@@ -206,7 +211,7 @@ async function refreshSaver(env, token) {
   const key = await keyOf(token, v);
   if (!(await takeLock(db, key))) return;
   const gver = (await db.prepare("SELECT v FROM meta WHERE k = 'ver'").first()).v;
-  await refresh(env, key, token, v, Number(gver));
+  await refresh(env, key, token, v, Number(gver), ctx);
 }
 
 async function bumpVersion(db) {
@@ -392,7 +397,7 @@ export default {
       if (wrote) {
         // before answering: the app asks for m.all right after a save and must not get a copy marked current
         await bumpVersion(env.DB).catch(() => {});
-        ctx.waitUntil(refreshSaver(env, tokenOf(bodyText, req)).catch(() => {}));
+        ctx.waitUntil(refreshSaver(env, tokenOf(bodyText, req), ctx).catch(() => {}));
       }
       return reply(text, { 'X-Cache': 'BYPASS' });
     } catch (e) {

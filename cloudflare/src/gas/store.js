@@ -76,6 +76,29 @@ export function createStore(sql) {
       ss, name, (opts && opts.sid) || Math.floor(Math.random() * 1e9), (opts && opts.maxRows) || 2000, (opts && opts.maxCols) || 30, nrows, names(ss).length, Date.now());
     return wrote;
   }
+  // the whole sheet as Google has it now: only chunks that differ are written (free plan: 100 000 rows written a day).
+  // Returns the number of chunks written + removed (0 = nothing changed).
+  function replaceRows(ss, name, rows, opts) {
+    let n = rows.length; while (n > 0 && !rows[n - 1]) n--;
+    const total = Math.ceil(n / CHUNK), cur = {};
+    all('SELECT i, rows FROM chunks WHERE ss = ? AND name = ?', ss, name).forEach((c) => { cur[c.i] = c.rows; });
+    let wrote = 0;
+    for (let i = 0; i < total; i++) {
+      const t = enc(rows.slice(i * CHUNK, Math.min(n, (i + 1) * CHUNK)).map((r) => r || null));
+      if (cur[i] === t) continue;
+      run('INSERT INTO chunks (ss, name, i, rows) VALUES (?, ?, ?, ?) ON CONFLICT (ss, name, i) DO UPDATE SET rows = excluded.rows', ss, name, i, t);
+      wrote++;
+    }
+    Object.keys(cur).forEach((i) => { if (+i >= total) wrote++; });
+    if (Object.keys(cur).some((i) => +i >= total)) run('DELETE FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, name, total);
+    const m = meta(ss, name), o = opts || {};
+    if (!m || m.nrows !== n || m.max_rows !== o.maxRows || m.max_cols !== o.maxCols || m.sid !== o.sid || wrote) {
+      run('INSERT INTO sheets (ss, name, sid, max_rows, max_cols, nrows, ord, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ss, name) DO UPDATE SET sid = excluded.sid, max_rows = excluded.max_rows, max_cols = excluded.max_cols, nrows = excluded.nrows, ord = excluded.ord, at = excluded.at',
+        ss, name, o.sid || 0, o.maxRows || 2000, o.maxCols || 30, n, o.ord === undefined ? names(ss).length : o.ord, Date.now());
+      if (!wrote && m && (m.nrows !== n || m.max_rows !== o.maxRows || m.max_cols !== o.maxCols)) wrote = 1;
+    }
+    return wrote;
+  }
   // cut the stored sheet to n rows
   function truncate(ss, name, n) {
     const keep = Math.ceil(n / CHUNK);
@@ -102,7 +125,7 @@ export function createStore(sql) {
   function outCount() { const o = {}; all('SELECT state, COUNT(*) AS n FROM outbox GROUP BY state').forEach((r) => { o[r.state] = r.n; }); return o; }
   function outPurge(days) { run("DELETE FROM outbox WHERE state = 'done' AND done_at < ?", Date.now() - (days || 7) * 86400000); }
 
-  return { init, names, meta, load, save, drop, putRows, truncate, chunkRows, kvGet, kvPut, kvDel, kvPrefix, kvPurge, outAdd, outNext, outMark, outCount, outPurge, all, run };
+  return { init, names, meta, load, save, drop, putRows, replaceRows, truncate, chunkRows, kvGet, kvPut, kvDel, kvPrefix, kvPurge, outAdd, outNext, outMark, outCount, outPurge, all, run };
 }
 
 // node tests: the Durable Object SQL API on node:sqlite
