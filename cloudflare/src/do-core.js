@@ -160,7 +160,8 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   // m.all for one user from the copy (admin check: errors, time, memory) — only sizes are returned, no data
   function tryAll(userId, factory, date) {
     const t = Date.now(), r = runtime();
-    const user = r.GAS.get('usersRows_')().filter((u) => String(u.user_id) === userId)[0];
+    const users = r.GAS.get('usersRows_')();
+    const user = users.filter((u) => (userId ? String(u.user_id) === userId : String(u.role) === 'Admin'))[0];
     if (!user) return { ok: false, error: 'no such user' };
     const res = r.run('mAllBuild_', factory, date || r.GAS.get('todayStr_')(), user);
     const part = (x) => (x ? (x.ok === false ? 'ERROR ' + x.message : JSON.stringify(x).length + ' bytes') : 'none');
