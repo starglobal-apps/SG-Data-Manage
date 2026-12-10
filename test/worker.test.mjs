@@ -274,6 +274,40 @@ const ver = () => env.DB.sql.prepare("SELECT v FROM meta WHERE k='ver'").get().v
   check('daily cron removes copies older than a week', env.DB.sql.prepare('SELECT COUNT(*) c FROM payload_cache').get().c === 0 && env.DB.sql.prepare('SELECT COUNT(*) c FROM last_view').get().c === 0);
 }
 
+// 9. serving m.all from the Durable Object copy (flag serve_do), saves still Apps Script
+{
+  const DO = { calls: [], fail: false };
+  env.APP = { idFromName: () => 'id', get: () => ({ fetch: async (u, init) => {
+    DO.calls.push({ path: new URL(u).pathname, body: init && init.body });
+    if (new URL(u).pathname === '/internal/api') return DO.fail ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ ok: true, from: 'do', att: { ok: true }, out: { ok: true }, pms: { ok: true }, rev: null }));
+    return new Response('{"ok":true}');
+  } }) };
+  const off = await all('tokA'); await settle();
+  check('flag off: m.all not from the Durable Object', off.cache !== 'DO' && !DO.calls.some((c) => c.path === '/internal/api'), off.cache);
+  env.DB.sql.prepare("INSERT INTO meta (k, v) VALUES ('serve_do', 1) ON CONFLICT(k) DO UPDATE SET v = 1").run();
+  const n0 = GAS.n;
+  const on = await all('tokA'); await settle();
+  check('flag on: m.all answered by the Durable Object, no Apps Script call', on.cache === 'DO' && on.json.from === 'do' && GAS.n === n0 && JSON.parse(DO.calls.filter((c) => c.path === '/internal/api').pop().body).token === 'tokA', [on.cache, GAS.n - n0]);
+  DO.fail = true;
+  const fb = await all('tokA'); await settle();
+  check('Durable Object fails: the old way (Apps Script / D1 copy) answers', fb.json && fb.json.ok && fb.cache !== 'DO', fb.cache);
+  DO.fail = false;
+  const before = DO.calls.length, gn = GAS.n;
+  const sv = await post({ action: 'att.save', token: 'tokA', rid: 'r77' });
+  const saved = DO.calls.slice(before).filter((c) => c.path === '/internal/saved');
+  check('save: still to Apps Script, the Durable Object told before the reply (no Apps Script m.all rebuild)', sv.json.saved === 1 && saved.length === 1 && JSON.parse(saved[0].body).master === false, saved);
+  await settle();
+  check('...and no Apps Script m.all for the saver any more', GAS.n === gn, GAS.n - gn);
+  GAS.warmImported = true;
+  const b2 = DO.calls.length;
+  await post({ action: 'm.warm', token: 'tokA' });
+  const sw = DO.calls.slice(b2).filter((c) => c.path === '/internal/saved');
+  check('m.warm that imported: the Durable Object reads MASTER DATA again too', sw.length === 1 && JSON.parse(sw[0].body).master === true, sw);
+  GAS.warmImported = false;
+  env.DB.sql.prepare("UPDATE meta SET v = 0 WHERE k = 'serve_do'").run();
+  delete env.APP;
+}
+
 console.log(RESULTS.join('\n'));
 const fails = RESULTS.filter((r) => r.startsWith('FAIL')).length;
 console.log('\n' + fails + ' FAIL / ' + RESULTS.length);

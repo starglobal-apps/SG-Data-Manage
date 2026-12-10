@@ -67,31 +67,51 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   }
 
   // full copy of the wanted sheets of one spreadsheet (src: a SOURCE_IDS key, or 'APP')
-  async function copy(src) {
+  // sheet sizes / ids of a spreadsheet: asked again after 10 min (Google read quota: ~60 a minute for this account)
+  const metaMem = {};
+  async function metaOf(id, fresh) {
+    const c = metaMem[id];
+    if (!fresh && c && Date.now() - c.at < 600000) return c.m;
+    const m = await sheetsApi().meta(id);
+    metaMem[id] = { at: Date.now(), m };
+    return m;
+  }
+  // the wanted sheets of one spreadsheet (src: a SOURCE_IDS key, or 'APP'; only: some of them) read from Google in one
+  // request (app sheets: two, values + how they show, to find date cells), stored where they differ
+  async function copy(src, only, freshMeta) {
     const g = sheetsApi(), isApp = src === 'APP', id = isApp ? appId() : sourceIds()[src];
     if (!id) throw new Error('No spreadsheet id for ' + src);
-    const want = isApp ? APP_SHEETS : SOURCE_SHEETS[src];
-    if (!want) throw new Error('Unknown source ' + src);
-    const m = await g.meta(id), done = [];
+    const want = (isApp ? APP_SHEETS : SOURCE_SHEETS[src] || []).filter((n) => !only || only.indexOf(n) >= 0);
+    if (!want.length) throw new Error('Unknown source ' + src);
+    const m = await metaOf(id, freshMeta), done = [];
     let anyChange = false;
+    const list = [];
     for (const name of want) {
       const sp = findSheet(m.sheets, name);
-      if (!sp) { done.push({ sheet: name, error: 'not in the spreadsheet' }); continue; }
-      const range = "'" + sp.title.replace(/'/g, "''") + "'!A1:" + colLetter(Math.max(1, sp.cols));   // stored under the name the code uses
-      let rows;
-      if (isApp && name !== 'MASTER DATA') {
+      if (!sp) done.push({ sheet: name, error: 'not in the spreadsheet' });
+      else list.push({ name, sp, range: "'" + sp.title.replace(/'/g, "''") + "'!A1:" + colLetter(Math.max(1, sp.cols)) });   // stored under the name the code uses
+    }
+    if (list.length) {
+      let all;
+      if (isApp) {
         // date cells as Dates (what SpreadsheetApp gives the code): serial number + a date-looking display text
-        const [raw, shown] = await g.batchGet(id, [range], { render: 'UNFORMATTED_VALUE', dates: 'SERIAL_NUMBER' }).then(async (a) => [a[0], (await g.batchGet(id, [range], { render: 'FORMATTED_VALUE' }))[0]]);
-        rows = raw.map((r, i) => r.map((v, j) => (typeof v === 'number' && shown[i] && typeof shown[i][j] === 'string' && looksDate(shown[i][j].trim()) ? serialToDate(v) : v)));
+        const raw = await g.batchGet(id, list.map((x) => x.range), { render: 'UNFORMATTED_VALUE', dates: 'SERIAL_NUMBER' });
+        const withDates = list.map((x, i) => i).filter((i) => list[i].name !== 'MASTER DATA');
+        const shownL = withDates.length ? await g.batchGet(id, withDates.map((i) => list[i].range), { render: 'FORMATTED_VALUE' }) : [];
+        const shown = {}; withDates.forEach((i, k) => { shown[i] = shownL[k]; });
+        all = raw.map((rows, i) => (shown[i] ? rows.map((r, a) => r.map((v, b) => (typeof v === 'number' && shown[i][a] && typeof shown[i][a][b] === 'string' && looksDate(shown[i][a][b].trim()) ? serialToDate(v) : v))) : rows));
       } else {
-        rows = await g.get(id, range, { render: 'UNFORMATTED_VALUE', dates: isApp ? 'FORMATTED_STRING' : (DATES_AS[src] || 'FORMATTED_STRING') });
+        all = await g.batchGet(id, list.map((x) => x.range), { render: 'UNFORMATTED_VALUE', dates: DATES_AS[src] || 'FORMATTED_STRING' });
       }
       const sid = isApp ? 'APP' : id;
-      let changed = 0;
-      txn(() => { changed = store.replaceRows(sid, name, rows, { maxRows: sp.rows, maxCols: sp.cols, sid: sp.sheetId, ord: sp.index }); });
-      if (changed) anyChange = true;
-      done.push({ sheet: name, rows: rows.length, cols: sp.cols, changed });
-      rows = null;
+      list.forEach((x, i) => {
+        const rows = all[i] || [];
+        let changed = 0;
+        txn(() => { changed = store.replaceRows(sid, x.name, rows, { maxRows: x.sp.rows, maxCols: x.sp.cols, sid: x.sp.sheetId, ord: x.sp.index }); });
+        if (changed) anyChange = true;
+        done.push({ sheet: x.name, rows: rows.length, cols: x.sp.cols, changed });
+        all[i] = null;
+      });
     }
     if (isApp && m.locale) store.kvPut('cfg:app_locale', m.locale);   // DATEVALUE of the APP SUMMARY formulas follows it
     if (anyChange) dropRuntime();   // the next call reads the new copy (and builds its caches again)
@@ -99,6 +119,15 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     return { src, title: m.title, sheets: done, changed: anyChange };
   }
 
+  // after a save that went to Apps Script: the sheets a save can change, read again (MASTER DATA only after an import)
+  async function refreshAfterSave(withMaster) {
+    const out = [];
+    for (const [src, only] of [['APP', withMaster ? null : APP_SHEETS.filter((n) => n !== 'MASTER DATA')], ['ATT', null], ['ENDLINE', ['Quality Endline data']], ['PACKING', null], ['STITCH117', null]]) {
+      try { const r = await copy(src, only); out.push(src + (r.changed ? ' changed' : '')); } catch (e) { out.push(src + ' ERROR ' + String(e.message || e).slice(0, 120)); }
+    }
+    store.kvPut('sync:aftersave', JSON.stringify({ at: new Date().toISOString(), done: out }));
+    return out;
+  }
   // every source + the app sheets again (only changed parts are written); one source failing does not stop the others
   async function refreshAll() {
     const t = Date.now(), out = [];
@@ -119,6 +148,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       sheets: sheets.map((s) => ({ src: s.ss === 'APP' ? 'APP' : (keyOf[s.ss] || '?'), sheet: s.name, rows: s.nrows, at: s.at ? new Date(s.at).toISOString() : '' })),
       outbox: store.outCount(),
       lastSync: JSON.parse(store.kvGet('sync:last') || 'null'),
+      afterSave: JSON.parse(store.kvGet('sync:aftersave') || 'null'),
       autoSync: store.kvGet('cfg:autosync') || 'off',
       memMB: rt ? Math.round(rt.memBytes() / 1048576) : 0,
     };
@@ -202,5 +232,5 @@ export function createCore({ sql, txn, env, fetchImpl }) {
 
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, check, copy, refreshAll, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
+  return { store, runtime, dropRuntime, check, copy, refreshAll, refreshAfterSave, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
 }

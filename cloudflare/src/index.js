@@ -346,12 +346,18 @@ export default {
     if (url.pathname.startsWith('/admin/')) {
       const k = url.searchParams.get('k') || '';
       if (!k || (await sha(k)) !== ADMIN_KEY_SHA || !env.APP) return new Response('Not found', { status: 404 });
+      if (url.pathname === '/admin/serve') {   // ?on=1: the phones' m.all answered by the Durable Object copy (saves still Apps Script)
+        await ensureSchema(env.DB);
+        const on = url.searchParams.get('on') === '1' ? 1 : 0;
+        await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('serve_do', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(on).run();
+        return reply(JSON.stringify({ ok: true, serve_do: on }));
+      }
       if (url.pathname === '/admin/worker') {   // the Worker's own numbers: m.all copies, views, shadow checks sent
         await ensureSchema(env.DB);
         const now = Date.now();
         const pc = await env.DB.prepare('SELECT COUNT(DISTINCT k) AS n, MAX(at) AS last FROM payload_cache').first();
         const lv = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(at) AS last FROM last_view WHERE at > ?').bind(now - 3600000).first();
-        const sh = await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('shadow_sent', 'shadow_fail', 'ver')").all();
+        const sh = await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('shadow_sent', 'shadow_fail', 'ver', 'serve_do', 'do_served', 'do_fallback')").all();
         return reply(JSON.stringify({ copies: pc.n, lastCopyMinAgo: pc.last ? Math.round((now - pc.last) / 60000) : null, viewsLastHour: lv.n, lastViewMinAgo: lv.last ? Math.round((now - lv.last) / 60000) : null, meta: sh.results }));
       }
       const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
@@ -376,6 +382,18 @@ export default {
 
     try {
       await ensureSchema(env.DB);
+      const doStub = () => env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
+      const serveDo = env.APP ? await env.DB.prepare("SELECT v FROM meta WHERE k = 'serve_do'").first().then((r) => !!(r && r.v), () => false) : false;
+      const count = (k) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1').bind(k).run().catch(() => {});
+      // m.all from the Durable Object copy (no Apps Script wait); anything wrong there -> the old way below
+      if (action === CACHED_ACTION && req && serveDo) {
+        try {
+          const r = await doStub().fetch('https://do/internal/api', { method: 'POST', body: bodyText });
+          const t = await r.text();
+          if (r.ok && cacheable(t)) { ctx.waitUntil(count('do_served')); return reply(t, { 'X-Cache': 'DO' }); }
+        } catch (e) {}
+        ctx.waitUntil(count('do_fallback'));
+      }
       if (action === CACHED_ACTION && req) return await cachedAll(env, ctx, req);
 
       if (action === 'ping') return reply(JSON.stringify({ ok: true, app: 'SG Data API', via: 'worker', time: new Date().toISOString() }), { 'X-Cache': 'BYPASS' });
@@ -407,7 +425,11 @@ export default {
       if (wrote) {
         // before answering: the app asks for m.all right after a save and must not get a copy marked current
         await bumpVersion(env.DB).catch(() => {});
-        ctx.waitUntil(refreshSaver(env, tokenOf(bodyText, req), ctx).catch(() => {}));
+        if (serveDo) {
+          // the Durable Object reads the changed sheets again; the phone's next m.all waits for that (set before replying)
+          const master = action === 'admin.importNow' || (action === 'm.warm' && /"imported":true/.test(text));
+          await doStub().fetch('https://do/internal/saved', { method: 'POST', body: JSON.stringify({ action, master }) }).catch(() => {});
+        } else ctx.waitUntil(refreshSaver(env, tokenOf(bodyText, req), ctx).catch(() => {}));
       }
       return reply(text, { 'X-Cache': 'BYPASS' });
     } catch (e) {

@@ -10,10 +10,28 @@ export class AppDO {
   constructor(state, env) {
     this.state = state; this.env = env;
     this.core = createCore({ sql: state.storage.sql, txn: (fn) => state.storage.transactionSync(fn), env });
+    this.busy = null;    // the refresh from Google running now (a reply waits for it: never half-new data)
+    this.again = null;   // another refresh asked for while one runs (after-save: with MASTER DATA or not)
+  }
+  // one refresh at a time; asked again while running -> one more right after
+  refresh(kind) {
+    if (this.busy) { this.again = this.again === 'all' || kind === 'all' ? 'all' : (this.again === 'master' || kind === 'master' ? 'master' : 'save'); return this.busy; }
+    // after-save refreshes at most every 10 s (saves close together are read in one go; Google read quota)
+    const run = async (k) => {
+      const gap = 10000 - (Date.now() - (this.lastRun || 0));
+      if (k !== 'all' && gap > 0) await new Promise((r) => setTimeout(r, gap));
+      this.lastRun = Date.now();
+      if (k === 'all') await this.core.refreshAll(); else await this.core.refreshAfterSave(k === 'master');
+    };
+    this.busy = (async () => {
+      let k = kind;
+      while (k) { this.again = null; this.busyKind = k; try { await run(k); } catch (e) {} k = this.again; }
+    })().finally(() => { this.busy = null; this.busyKind = null; });
+    return this.busy;
   }
   async alarm() {
     if (this.core.store.kvGet('cfg:autosync') !== 'on') return;
-    try { await this.core.refreshAll(); } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
+    try { await this.refresh('all'); } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
   }
   async fetch(request) {
     const u = new URL(request.url), p = u.pathname.replace(/^\/admin\//, '');
@@ -22,11 +40,23 @@ export class AppDO {
       if (p === 'check') return json(await this.core.check());
       if (p === 'app') return json(this.core.setApp(u.searchParams.get('id')));
       if (p === 'copy') return json(await this.core.copy(String(u.searchParams.get('src') || '')));
-      if (p === 'refresh') return json(await this.core.refreshAll());
+      if (p === 'refresh') { await this.refresh('all'); return json(this.core.status()); }
       if (p === 'shadow') return json(this.core.shadowReport());
       if (p === 'compare') return json(await this.core.compareAll(u.searchParams.get('date') || '', u.searchParams.get('b') || ''));
       if (p === 'try') return json(this.core.tryAll(u.searchParams.get('user') || '', u.searchParams.get('factory') || '666', u.searchParams.get('date') || ''));
       if (p === 'prop' && request.method === 'POST') { const b = await request.json(); return json(this.core.setProp(b.name, b.value)); }
+      // from the Worker: answer a phone call from the copy (after any refresh that is running)
+      if (u.pathname === '/internal/api' && request.method === 'POST') {
+        const body = await request.text();
+        if (this.busy && this.busyKind !== 'all') await this.busy;   // after a save: wait for it; the 5-min refresh: no wait
+        return new Response(this.core.runtime().handle(body), { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+      }
+      // from the Worker: a save went to Apps Script -> read the sheets it can change again (in the background)
+      if (u.pathname === '/internal/saved' && request.method === 'POST') {
+        const b = await request.json().catch(() => ({}));
+        this.state.waitUntil ? this.state.waitUntil(this.refresh(b.master ? 'master' : 'save')) : this.refresh(b.master ? 'master' : 'save');
+        return json({ ok: true });
+      }
       // from the Worker itself (not /admin): an m.all request + what Apps Script answered
       if (u.pathname === '/internal/shadow' && request.method === 'POST') { const b = await request.json(); return json(this.core.shadow(b.body, b.reply)); }
       if (p === 'autosync') {   // ?on=1: Google -> Durable Object every SYNC_MIN minutes (alarm); ?on=0 stops it

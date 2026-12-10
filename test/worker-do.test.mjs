@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createCore, serialToDate, SOURCE_SHEETS } from '../cloudflare/src/do-core.js';
 import { nodeSql } from '../cloudflare/src/gas/store.js';
 import worker from '../cloudflare/src/index.js';
+import { AppDO } from '../cloudflare/src/app-do.js';
 
 const RESULTS = [];
 const check = (name, ok, info) => RESULTS.push((ok ? 'PASS ' : 'FAIL ') + name + (!ok && info !== undefined ? ' -> ' + JSON.stringify(info).slice(0, 500) : ''));
@@ -87,6 +88,21 @@ const ids2 = Object.assign({}, ids, { PLAN: 'notSharedxxxxxxxxxxxxxxxxxx' });
 const core2 = createCore({ sql: nodeSql(DatabaseSync), txn: (f) => f(), env: Object.assign({}, env, { SOURCE_IDS: JSON.stringify(ids2) }), fetchImpl: fakeFetch });
 const ck2 = await core2.check();
 check('check: a sheet not shared shows the Google error', ck2.sources.find((s) => s.key === 'PLAN').ok === false && /permission/.test(ck2.sources.find((s) => s.key === 'PLAN').error), ck2);
+
+// ---------- the Durable Object class: a phone call answered from the copy; after a save it waits for the new copy ----------
+{
+  globalThis.fetch = fakeFetch;
+  const state = { storage: { sql, transactionSync: txn, setAlarm: async () => {}, deleteAlarm: async () => {} } };
+  const dobj = new AppDO(state, env);
+  const tok = dobj.core.runtime().GAS.get('makeToken_')('admin');
+  const ask = () => dobj.fetch(new Request('https://do/internal/api', { method: 'POST', body: JSON.stringify({ action: 'me', token: tok, lang: 'en' }) })).then((r) => r.json());
+  const me = await ask();
+  check('DO /internal/api: a phone call (me) answered by the gas code from the copy', me.ok && me.user && me.user.user_id === 'admin', me);
+  GOOGLE[APPID].sheets.USERS[1][1] = 'Admin Renamed';   // the save changed USERS in Google
+  await dobj.fetch(new Request('https://do/internal/saved', { method: 'POST', body: JSON.stringify({ action: 'users.save', master: false }) }));
+  const me2 = await ask();
+  check('after /internal/saved the next call waits for the new copy (sees the change)', me2.ok && me2.user && me2.user.name === 'Admin Renamed', me2);
+}
 
 // ---------- Worker: /admin/* only with the right key ----------
 let doHits = 0;
