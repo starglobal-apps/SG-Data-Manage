@@ -1316,10 +1316,15 @@ function mPmsIn_(req, user) {
   var info = function(srn) { var i = L.srnInfo[srn] || {}; return [i.buyer, i.item].filter(Boolean).join(' · '); };
   var lines = [];
   if (code && im[code]) {
+    var supOut = inchargeSupOut_(Object.keys(im[code].depts));   // 'dept|SRN' -> { supervisor: output } (main stitching sheet + app)
     Object.keys(im[code].depts).sort().forEach(function(dept) {
       if (fac && dept.indexOf('FAC' + fac) !== 0 && /^FAC\d+/.test(dept)) return;
       var srns = Object.keys((L.deptSrns || {})[dept] || {}).filter(function(s) { return !shipped(s) && num_(L.loaded[k2_(dept, s)]) > 0; }).sort().reverse()
-        .map(function(s) { var k = lineKey_(dept) + '|' + s; return { srn: s, style: info(s), loading: num_(L.loaded[k2_(dept, s)]), output: num_(L.stitched[k2_(dept, s)]), endPass: num_(Q.end[k]), finalPass: num_(Q.fin[k]) }; });
+        .map(function(s) {
+          var k = lineKey_(dept) + '|' + s, so = supOut[dept + '|' + s] || {};
+          return { srn: s, style: info(s), loading: num_(L.loaded[k2_(dept, s)]), output: num_(L.stitched[k2_(dept, s)]), endPass: num_(Q.end[k]), finalPass: num_(Q.fin[k]),
+                   sups: Object.keys(so).sort(function(a, b2) { return so[b2] - so[a]; }).map(function(n) { return { name: n, out: so[n] }; }) };
+        });
       lines.push({ dept: dept, supervisor: im[code].depts[dept], srns: srns });
     });
   }
@@ -1391,4 +1396,22 @@ function mPackDay_(req, user) {
   });
   rows.sort(function(a, b) { return a.floors.localeCompare(b.floors) || a.srn.localeCompare(b.srn); });
   return { ok: true, date: date, factory: factory, rows: rows };
+}
+
+// the supervisors of some lines with the output each made, per line + SRN (whole history): main stitching sheets + app
+// output not in the sheet yet. Names without the code. { 'dept|SRN': { 'Rajiv thakur': 12300, ... } }
+function inchargeSupOut_(depts) {
+  var want = {}, out = {}; depts.forEach(function(d) { want[d] = 1; });
+  var nm = function(v) { return str_(v).replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, '').replace(/\s+S\/O\b.*$/i, '').trim(); };
+  var add = function(dept, srn, sup, q) { if (!want[dept] || !str_(srn)) return; var k = dept + '|' + str_(srn).toUpperCase(), o = out[k] = out[k] || {}, n = nm(sup) || '—'; o[n] = (o[n] || 0) + num_(q); };
+  ['STITCH_666', 'STITCH_117'].forEach(function(tk) {
+    var T = CFG.FINAL_TARGETS[tk], col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
+    var v = []; try { v = Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A" + T.minRow + ':AB', { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []; } catch (e) {}
+    v.forEach(function(r) { add(str_(r[col.dept]), r[col.srn], r[col.supervisor], r[col.output]); });
+  });
+  readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {
+    if (str_(r.type) !== 'STITCH') return; var st = str_(r.status); if (st !== 'Submitted' && st !== 'Approved') return;
+    var p = parseJsonObj_(r.payload); add(str_(r.dept), r.srn, p.supervisor, p.output);
+  });
+  return out;
 }

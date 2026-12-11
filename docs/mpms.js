@@ -51,16 +51,41 @@
     if (!I) { $('#mpms-body').innerHTML = html + '<div class="empty">Loading…</div>'; return; }
     var td = function (v, bad) { return '<td class="' + (bad ? 'bad' : '') + (+v ? '' : ' z') + '">' + qn(v) + '</td>'; };
     if (mode === 'stitch') {
-      html += '<div class="pm-sub">' + esc(I.name || 'Incharge') + ' · ' + I.lines.length + ' lines · unshipped SRN · Out = making output · End / Final = check pass</div>';
+      // SRN wise (default): each SRN over all his lines; Line wise: each SRN split by line, with the line's supervisor(s)
+      // and what each made. Order: newest SRN first, A before B (0644A, 0644B, 0622A, 0622B) (user, 11 Dec 2026)
+      var by = {}, order = [];
+      I.lines.forEach(function (l) { l.srns.forEach(function (r) {
+        var o = by[r.srn]; if (!o) { o = by[r.srn] = { srn: r.srn, style: r.style, loading: 0, output: 0, endPass: 0, finalPass: 0, lines: [] }; order.push(r.srn); }
+        o.loading += +r.loading || 0; o.output += +r.output || 0; o.endPass += +r.endPass || 0; o.finalPass += +r.finalPass || 0;
+        o.lines.push({ dept: l.dept, sup: l.supervisor, r: r });
+      }); });
+      var key = function (srn) { var m = /^SRN0*(\d+)([A-Z]*)$/i.exec(srn) || [0, 0, srn]; return [+m[1], m[2]]; };
+      order.sort(function (a, b) { var x = key(a), y = key(b); return y[0] - x[0] || String(x[1]).localeCompare(String(y[1])); });
+      var nm = function (v) { return String(v || '').replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, ''); };
+      var mode2 = P.inMode || 'srn';
+      html += '<div class="seg mo-seg"><button data-inm="srn" class="' + (mode2 === 'srn' ? 'on' : '') + '">SRN wise</button><button data-inm="line" class="' + (mode2 === 'line' ? 'on' : '') + '">Line wise</button></div>';
+      html += '<div class="pm-sub">' + esc(I.name || 'Incharge') + ' · ' + I.lines.length + ' lines · ' + order.length + ' unshipped SRN · Out = making output · End / Final = check pass</div>';
       if (!I.lines.length) html += '<div class="empty">No line found for ' + esc(I.name || 'this incharge') + '<br><span class="muted" style="font-size:12.5px">Lines come from the main stitching sheet (MASTER NAME) and the attendance of the last days</span></div>';
-      I.lines.forEach(function (l) {
-        html += '<h2 class="mo-date">' + esc(S.shortLine(l.dept)) + (l.supervisor ? ' <span>' + esc(l.supervisor.replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, '')) + '</span>' : '') + '</h2>';
-        if (!l.srns.length) { html += '<div class="pm-sub">No unshipped SRN loaded on this line</div>'; return; }
-        html += '<div class="pm-tw"><table class="pm-t"><thead><tr><th class="s">SRN</th><th>Load</th><th>Out</th><th>End</th><th>Final</th><th>Bal</th></tr></thead><tbody>' + l.srns.map(function (r) {
-          return '<tr data-rep="' + esc(r.srn) + '"><td class="s"><b>' + esc(r.srn.replace(/^SRN/, '')) + '</b>' + (r.style ? '<small>' + esc(r.style) + '</small>' : '') + '</td>' +
+      else if (!order.length) html += '<div class="empty">No unshipped SRN loaded on his lines</div>';
+      else if (mode2 === 'srn') {
+        html += '<div class="pm-tw"><table class="pm-t"><thead><tr><th class="s">SRN</th><th>Load</th><th>Out</th><th>End</th><th>Final</th><th>Bal</th></tr></thead><tbody>' + order.map(function (srn) {
+          var r = by[srn], ln = r.lines.map(function (x) { return S.shortLine(x.dept).replace(/^Line\s*/i, 'L'); }).join(' · ');
+          return '<tr data-rep="' + esc(r.srn) + '"><td class="s"><b>' + esc(r.srn.replace(/^SRN/, '')) + '</b>' + (r.style ? '<small>' + esc(r.style) + '</small>' : '') + '<small class="ct">' + esc(ln) + '</small></td>' +
             td(r.loading) + td(r.output, r.output > r.loading) + td(r.endPass, r.endPass > r.output) + td(r.finalPass, r.finalPass > r.endPass) + td(r.loading - r.output, r.loading - r.output < 0) + '</tr>';
         }).join('') + '</tbody></table></div>';
-      });
+      } else {
+        order.forEach(function (srn) {
+          var g = by[srn];
+          html += '<h2 class="mo-date">' + esc(srn) + (g.style ? ' <span>' + esc(g.style) + '</span>' : '') + '</h2>';
+          html += '<div class="pm-tw"><table class="pm-t pm-tl"><thead><tr><th class="s">Line</th><th>Load</th><th>Out</th><th>End</th><th>Final</th><th>Bal</th><th class="sp">Supervisor</th></tr></thead><tbody>' + g.lines.map(function (x) {
+            var r = x.r, sups = (r.sups || []).filter(function (u) { return u.name !== '—'; });
+            var sp = sups.length > 1 ? sups.map(function (u) { return esc(u.name) + ' <i>' + qn(u.out) + '</i>'; }).join('<br>') : esc(sups.length ? sups[0].name : nm(x.sup));
+            return '<tr data-rep="' + esc(srn) + '"><td class="s"><b>' + esc(S.shortLine(x.dept).replace(/^Line\s*/i, 'L')) + '</b></td>' +
+              td(r.loading) + td(r.output, r.output > r.loading) + td(r.endPass, r.endPass > r.output) + td(r.finalPass, r.finalPass > r.endPass) + td(r.loading - r.output, r.loading - r.output < 0) +
+              '<td class="sp">' + sp + '</td></tr>';
+          }).join('') + '<tr class="tot"><td class="s"><b>Total</b></td>' + td(g.loading) + td(g.output) + td(g.endPass) + td(g.finalPass) + td(g.loading - g.output, g.loading - g.output < 0) + '<td class="sp"></td></tr></tbody></table></div>';
+        });
+      }
     } else {
       var q = P.q.trim().toUpperCase(), rows = I.srns.filter(function (r) { return !q || (r.srn + ' ' + r.style).toUpperCase().indexOf(q) >= 0; });
       html += '<input id="pm-q" class="pm-q" type="search" inputmode="search" placeholder="Search SRN / style" value="' + esc(P.q) + '">';
@@ -124,6 +149,7 @@
       }).catch(function () {});
     }, 350);
   }
+  $('#tab-mpms').addEventListener('click', function (e) { var m = e.target.closest('[data-inm]'); if (m) { P.inMode = m.dataset.inm; renderIn(); } });
   $('#tab-mpms').addEventListener('change', function (e) {
     if (e.target.id !== 'pm-view') return;
     var v = e.target.value;
