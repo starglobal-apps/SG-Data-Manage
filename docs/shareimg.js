@@ -9,7 +9,7 @@
   // spec: { title, sub, info: [[label, value], …] (two per row), groups: [{ t, n }], cols: [{ t, w, align }],
   //         rows: [{ cells: [...], fill, bold }], foot: [text, …], stamp }
   S.tableImage = function (spec) {
-    var Z = 2, pad = 24, rowH = 40, headH = 54, cols = spec.cols, tw = cols.reduce(function (a, c) { return a + c.w; }, 0);
+    var Z = 2, pad = 24, rowH = spec.rowH || 40, headH = 54, cols = spec.cols, tw = cols.reduce(function (a, c) { return a + c.w; }, 0);
     var infoRows = Math.ceil((spec.info || []).length / 2), W = tw + pad * 2;
     var H = pad + 44 + (spec.sub ? 30 : 0) + 10 + infoRows * 34 + (infoRows ? 12 : 0) + (spec.groups ? 36 : 0) + headH + spec.rows.length * rowH + 16 + (spec.foot || []).length * 30 + 34 + pad;
     var cv = document.createElement('canvas'); cv.width = W * Z; cv.height = H * Z;
