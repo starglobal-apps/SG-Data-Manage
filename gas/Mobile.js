@@ -1004,6 +1004,7 @@ function mPdr_(req, user) {
     if (!o.master && x.master) o.master = nm(x.master);
     if (!o.mcode && x.master) o.mcode = staffCode_(x.master);
     if (!o.supervisor && x.sup) o.supervisor = nm(x.sup);
+    if (!o.supFull && x.sup) o.supFull = str_(x.sup).replace(/\s+S\/O\b.*$/i, '').trim();   // with the code (Yesterday report)
     if (x.ot) { o.mpOt += x.mp; o.hoursOt = Math.max(o.hoursOt, x.hours); } else { o.mp += x.mp; o.hours = Math.max(o.hours, x.hours); }
     o.out += x.out; o.sheetPlan += x.plan; o.manhours += x.mp * x.hours; if (x.pending) o.pending = true;
   };
@@ -1049,7 +1050,7 @@ function mPdr_(req, user) {
     // overall: every day of this line on this SRN up to the date
     var ov = { plan: 0, out: 0, days: 0, from: '' };
     Object.keys(hist[k] || {}).forEach(function(d) { var x = hist[k][d]; ov.plan += dayPlan(d, o.dept, o.srn, x.manhours, x.plan).planOut; ov.out += x.out; ov.days++; if (!ov.from || d < ov.from) ov.from = d; });
-    var line = { dept: o.dept, srn: o.srn, supervisor: o.supervisor, planMp: pmN ? Math.round(pmSum / pmN) : '', planOut: planOut || '', mp: Math.round(o.mp / nd), mpOt: Math.round(o.mpOt / nOt), hours: o.hours, hoursOt: o.hoursOt, days: days.length,
+    var line = { dept: o.dept, srn: o.srn, supervisor: o.supervisor, supFull: o.supFull || '', planMp: pmN ? Math.round(pmSum / pmN) : '', planOut: planOut || '', mp: Math.round(o.mp / nd), mpOt: Math.round(o.mpOt / nOt), hours: o.hours, hoursOt: o.hoursOt, days: days.length,
                  out: o.out, variance: planOut ? o.out - planOut : '', ach: planOut ? Math.round(o.out * 1000 / planOut) / 10 : '', pending: o.pending,
                  planFrom: dp ? dp.from : '', lc: dp ? dp.lc : '', sam: dp ? dp.sam : '', manhours: Math.round(o.manhours * 10) / 10,
                  ovPlan: ov.plan || '', ovOut: ov.out, ovVar: ov.plan ? ov.out - ov.plan : '', ovDays: ov.days, ovFrom: ov.from, mcode: o.mcode || '' };
