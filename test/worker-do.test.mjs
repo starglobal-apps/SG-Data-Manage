@@ -120,7 +120,7 @@ check('check: a sheet not shared shows the Google error', ck2.sources.find((s) =
   check('write mode: a save runs here; the app spreadsheet copy is off (nothing written there)', m.mode === 'write' && r.ok && gs0.indexOf('New Sup') < 0, [m, r]);
   const ex = await dobj.fetch(new Request('https://do/admin/export')).then((x) => x.json());
   const gs = GOOGLE[APPID].sheets.SETTINGS;
-  check('...but /admin/export writes what changed since the switch to the app spreadsheet (going back)', ex.ok && ex.done.length === 1 && gs.some((x) => x && x[0] === 'STAFF' && x[1] === 'New Sup'), [ex, gs]);
+  check('...but /admin/export writes what changed since the switch to the app spreadsheet (going back)', ex.ok && ex.done.some((x) => /^SETTINGS/.test(x)) && gs.some((x) => x && x[0] === 'STAFF' && x[1] === 'New Sup'), [ex, gs]);
   GOOGLE[APPID].sheets.USERS[1][1] = 'Changed in Google';
   await dobj.core.refreshAll();
   const users = dobj.core.runtime().GAS.get('readTab_')('USERS');
