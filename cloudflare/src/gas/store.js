@@ -143,7 +143,8 @@ export function createStore(sql) {
 
   // ---- outbox ----
   function outAdd(op) { run('INSERT INTO outbox (at, op, state) VALUES (?, ?, ?)', Date.now(), JSON.stringify(op), 'new'); }
-  function outNext(limit) { return all("SELECT id, op, tries FROM outbox WHERE state IN ('new', 'retry') ORDER BY id LIMIT ?", limit || 20).map((r) => ({ id: r.id, tries: r.tries, op: JSON.parse(r.op) })); }
+  // waiting changes, oldest first; wait: a failed one tried less than a minute ago (the sender skips it and its sheet)
+  function outNext(limit) { const now = Date.now(); return all("SELECT id, op, tries, state, done_at FROM outbox WHERE state IN ('new', 'retry') ORDER BY id LIMIT ?", limit || 20).map((r) => ({ id: r.id, tries: r.tries, op: JSON.parse(r.op), wait: r.state === 'retry' && r.done_at && now - r.done_at < 60000 })); }
   function outMark(id, state, err) { run('UPDATE outbox SET state = ?, tries = tries + 1, err = ?, done_at = ? WHERE id = ?', state, err ? String(err).slice(0, 500) : null, Date.now(), id); }
   function outCount() { const o = {}; all('SELECT state, COUNT(*) AS n FROM outbox GROUP BY state').forEach((r) => { o[r.state] = r.n; }); return o; }
   function outPurge(days) { run("DELETE FROM outbox WHERE state = 'done' AND done_at < ?", Date.now() - (days || 7) * 86400000); }

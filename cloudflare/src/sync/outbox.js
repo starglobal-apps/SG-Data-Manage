@@ -115,6 +115,7 @@ export function createOutbox({ store, api, log }) {
     for (let i = 0; i < list.length; i++) {
       const it = list[i], op = it.op, key = op.ssId + '|' + op.sheet;
       if (blocked[key]) continue;
+      if (it.wait) { blocked[key] = 1; continue; }   // failed less than a minute ago: this sheet waits (Google quota, order)
       let group = [it];
       if (op.kind === 'deleteRows') { while (i + 1 < list.length && list[i + 1].op.kind === 'deleteRows' && list[i + 1].op.ssId === op.ssId && list[i + 1].op.sheet === op.sheet) group.push(list[++i]); }
       try {
