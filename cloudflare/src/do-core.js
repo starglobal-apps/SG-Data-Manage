@@ -5,7 +5,8 @@
 //   status()             what is in the store: sheets, rows, outbox
 import { createRuntime } from './gas/runtime.js';
 import { createStore } from './gas/store.js';
-import { createSheetsApi, colLetter } from './google/sheets-api.js';
+import { createSheetsApi, colLetter, a1 } from './google/sheets-api.js';
+import { createOutbox } from './sync/outbox.js';
 
 // sheets of each source spreadsheet the gas code reads (gas/Import.js IMPORT_JOBS, CFG.FINAL_TARGETS, Target.js, Defects.js)
 export const SOURCE_SHEETS = {
@@ -23,6 +24,16 @@ export const SOURCE_SHEETS = {
 const DATES_AS = { COST: 'SERIAL_NUMBER' };
 // app spreadsheet sheets the app uses (APP SUMMARY is worked out by overrides.js summaryAgg_, not copied)
 export const APP_SHEETS = ['USERS', 'SETTINGS', 'ATTENDANCE', 'OUTPUT', 'MASTER DATA'];
+// after the switch these are written back to the app spreadsheet (a copy to look at / to go back to Apps Script)
+export const APP_EXPORT = ['USERS', 'SETTINGS', 'ATTENDANCE', 'OUTPUT'];
+// saves that may write the main sheets: their last rows are read from Google first (others may have typed rows)
+export const PRE_SYNC = {
+  'att.save': ['ATT'], 'm.attUpd': ['ATT'], 'm.attSync': ['ATT'], 'manpower.save': ['ATT'], 'manpower.delete': ['ATT'], 'm.trDecide': ['ATT'],
+  'm.trCreate': ['ATT'], 'm.reviewEdit': ['ATT', 'STITCH117'], 'm.reviewDecide': ['ATT', 'STITCH117'], 'm.outFix': ['ATT', 'STITCH117'],
+  'm.outRedo': ['ATT', 'STITCH117'], 'm.warm': ['ATT', 'STITCH117'], 'review.send': ['ATT', 'STITCH117', 'ENDLINE', 'PACKING'],
+  'review.decide': ['ATT', 'STITCH117', 'ENDLINE', 'PACKING'], 'att.send': ['ATT'], 'admin.importNow': ['ATT', 'STITCH117'], 'defects.add': ['ENDLINE'],
+};
+const toSerial = (d) => (d.getTime() + IST_MS) / 86400000 + 25569;
 
 const IST_MS = 5.5 * 3600000;
 const looksDate = (s) => /^\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4}/.test(s) || /^\d{1,2}[ -][A-Za-z]{3}/.test(s) || /^[A-Za-z]{3,9},? \d/.test(s) || /^\d{1,2}:\d{2}/.test(s);
@@ -41,9 +52,25 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   const sheetsApi = () => api || (api = createSheetsApi(env.GOOGLE_SA_KEY, { fetch: fetchImpl }));
   const appId = () => store.kvGet('cfg:app_sheet_id') || '';
 
+  const isWrite = () => store.kvGet('cfg:mode') === 'write';
+  // app sheets changed by a call: written back to the app spreadsheet later (from the first changed row)
+  function onCommit(list) {
+    if (!isWrite()) return;
+    list.forEach((x) => {
+      if (x.ss !== 'APP' || APP_EXPORT.indexOf(x.name) < 0) return;
+      const cur = store.kvGet('export:' + x.name);
+      if (cur === null || +cur > x.from) store.kvPut('export:' + x.name, String(x.from));
+    });
+  }
+  // source sheets with changes still waiting to be sent: never read again from Google until sent (they would be lost)
+  function pendingKeys() {
+    const k = {};
+    store.all("SELECT op FROM outbox WHERE state IN ('new', 'retry')").forEach((r) => { try { const o = JSON.parse(r.op); k[o.ssId + '|' + o.sheet] = 1; } catch (e) {} });
+    return k;
+  }
   function runtime() {
     if (!rt) {
-      rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP' });
+      rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP', onCommit });
       // APP SUMMARY (overrides.js summaryAgg_): "01/10/2026" is month first only in a US-locale app spreadsheet
       rt.GAS.set('SUMMARY_DMY_', !/^en_US$/.test(store.kvGet('cfg:app_locale') || 'en_US'));
     }
@@ -81,8 +108,10 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   async function copy(src, only, freshMeta) {
     const g = sheetsApi(), isApp = src === 'APP', id = isApp ? appId() : sourceIds()[src];
     if (!id) throw new Error('No spreadsheet id for ' + src);
-    const want = (isApp ? APP_SHEETS : SOURCE_SHEETS[src] || []).filter((n) => !only || only.indexOf(n) >= 0);
-    if (!want.length) throw new Error('Unknown source ' + src);
+    if (isApp && isWrite()) return { src, sheets: [], changed: false, skipped: 'the app sheets live here now' };
+    const pend = pendingKeys();
+    const want = (isApp ? APP_SHEETS : SOURCE_SHEETS[src] || []).filter((n) => (!only || only.indexOf(n) >= 0) && !pend[id + '|' + n]);
+    if (!want.length) return { src, sheets: [], changed: false, skipped: 'changes waiting to be sent' };
     const m = await metaOf(id, freshMeta), done = [];
     let anyChange = false;
     const list = [];
@@ -140,6 +169,75 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     return res;
   }
 
+  // the last `n` rows of some source sheets read again from Google (before a save that writes there; after a send)
+  const tailAt = {};
+  async function tailSync(srcs, n, force) {
+    const g = sheetsApi(), ids = sourceIds(), pend = pendingKeys(), out = [];
+    for (const src of srcs) {
+      const id = ids[src]; if (!id) continue;
+      if (!force && tailAt[src] && Date.now() - tailAt[src] < 5000) continue;   // just read
+      const m = await metaOf(id), list = [];
+      for (const name of SOURCE_SHEETS[src] || []) {
+        if (pend[id + '|' + name]) continue;
+        const sp = findSheet(m.sheets, name), cur = store.meta(id, name); if (!sp || !cur) continue;
+        const from0 = Math.max(0, (cur.nrows || 0) - (n || 300));
+        list.push({ name, sp, from0, range: "'" + sp.title.replace(/'/g, "''") + "'!A" + (from0 + 1) + ':' + colLetter(Math.max(1, sp.cols)) });
+      }
+      if (!list.length) continue;
+      const got = await g.batchGet(id, list.map((x) => x.range), { render: 'UNFORMATTED_VALUE', dates: DATES_AS[src] || 'FORMATTED_STRING' });
+      tailAt[src] = Date.now();
+      list.forEach((x, i) => {
+        let w = 0; txn(() => { w = store.replaceFrom(id, x.name, x.from0, got[i] || [], { maxRows: x.sp.rows, maxCols: x.sp.cols }); });
+        if (w && rt) { const sh = rt.GG.ssById(id).getSheetByName(x.name); if (sh && sh._data) rt.GG.unload(sh); }
+        out.push(src + '/' + x.name + (w ? ' changed' : ''));
+      });
+    }
+    return out;
+  }
+  // the app sheets changed here, written to the app spreadsheet (values only; dates as date numbers)
+  async function exportApp() {
+    const g = sheetsApi(), id = appId(), out = [];
+    if (!id) return out;
+    for (const name of APP_EXPORT) {
+      const from = store.kvGet('export:' + name); if (from === null) continue;
+      const got = store.load('APP', name); if (!got) { store.kvDel('export:' + name); continue; }
+      const rows = got.data; let n = rows.length; while (n > 0 && !rows[n - 1]) n--;
+      const f0 = Math.min(+from, n), w = Math.max(1, ...rows.slice(f0, n).map((r) => (r || []).length));
+      const prevN = +(store.kvGet('exportn:' + name) || (store.meta('APP', name) || {}).nrows || n);
+      const val = (v) => (v instanceof Date ? toSerial(v) : v === undefined || v === null ? '' : v);
+      const body = rows.slice(f0, n).map((r) => { const o = []; for (let j = 0; j < w; j++) o.push(val((r || [])[j])); return o; });
+      for (let k = n; k < prevN; k++) body.push(Array(w).fill(''));   // rows the sheet had beyond the end: emptied
+      if (body.length) await g.update(id, a1(name, f0 + 1, 1, f0 + body.length, w), body, 'RAW');
+      store.kvPut('exportn:' + name, String(n)); store.kvDel('export:' + name);
+      out.push(name + ' rows ' + (f0 + 1) + '-' + (f0 + body.length));
+    }
+    return out;
+  }
+  // send what is waiting to the main sheets, then the app sheets; the sheets sent to are read again from Google after
+  async function flushAll() {
+    const logs = [], ids = sourceIds(), srcOf = {}; Object.keys(ids).forEach((k) => { srcOf[ids[k]] = k; });
+    const ob = createOutbox({ store, api: sheetsApi(), log: (m) => logs.push(m) });
+    const r = await ob.flush(40);
+    const srcs = [...new Set(r.touched.map((t) => srcOf[t.ssId]).filter(Boolean))];
+    let tail = []; try { if (srcs.length) tail = await tailSync(srcs, 300, true); } catch (e) { logs.push('tail ' + e.message); }
+    let ex = []; try { if (isWrite()) ex = await exportApp(); } catch (e) { logs.push('export ' + e.message); }
+    const res = { at: new Date().toISOString(), sent: r.sent, logs, tail, export: ex, left: store.outCount() };
+    if (r.sent.length || ex.length) store.kvPut('flush:last', JSON.stringify(res));
+    return res;
+  }
+  // a phone call in write mode: the sheets this save may write read again first (others may have typed rows there)
+  async function preSync(action) {
+    const srcs = PRE_SYNC[action]; if (!srcs) return [];
+    try { return await tailSync(srcs, 300); } catch (e) { return ['presync ' + e.message]; }
+  }
+  function setMode(m) {
+    if (m !== 'write' && m !== 'read') throw new Error('mode: write | read');
+    // at the switch the app spreadsheet has exactly the rows of this copy: remember how many (rows past the end get emptied)
+    if (m === 'write' && !isWrite()) APP_EXPORT.forEach((n) => { const x = store.meta('APP', n); if (x) store.kvPut('exportn:' + n, String(x.nrows || 0)); });
+    store.kvPut('cfg:mode', m); dropRuntime();
+    return { ok: true, mode: m };
+  }
+
   function status() {
     const sheets = store.all('SELECT ss, name, nrows, max_rows, max_cols, at FROM sheets ORDER BY ss, ord');
     const ids = sourceIds(), keyOf = {}; Object.keys(ids).forEach((k) => { keyOf[ids[k]] = k; });
@@ -150,6 +248,9 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       lastSync: JSON.parse(store.kvGet('sync:last') || 'null'),
       afterSave: JSON.parse(store.kvGet('sync:aftersave') || 'null'),
       autoSync: store.kvGet('cfg:autosync') || 'off',
+      mode: store.kvGet('cfg:mode') || 'read',
+      lastFlush: JSON.parse(store.kvGet('flush:last') || 'null'),
+      exportWaiting: APP_EXPORT.filter((n) => store.kvGet('export:' + n) !== null),
       memMB: rt ? Math.round(rt.memBytes() / 1048576) : 0,
     };
   }
@@ -232,5 +333,5 @@ export function createCore({ sql, txn, env, fetchImpl }) {
 
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, check, copy, refreshAll, refreshAfterSave, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
+  return { store, runtime, dropRuntime, isWrite, setMode, tailSync, exportApp, flushAll, preSync, pendingKeys, check, copy, refreshAll, refreshAfterSave, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
 }

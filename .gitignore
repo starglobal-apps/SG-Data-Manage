@@ -14,3 +14,4 @@ docs/mock.js
 # Local hand-over brief (contains the scriptId)
 NEW-PC-PROMPT.md
 cloudflare/.admin-key
+cloudflare/.cfm-key

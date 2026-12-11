@@ -346,6 +346,12 @@ export default {
     if (url.pathname.startsWith('/admin/')) {
       const k = url.searchParams.get('k') || '';
       if (!k || (await sha(k)) !== ADMIN_KEY_SHA || !env.APP) return new Response('Not found', { status: 404 });
+      if (url.pathname === '/admin/writemode') {   // ?on=1: the switch — every call to the Durable Object (set its mode first)
+        await ensureSchema(env.DB);
+        const on = url.searchParams.get('on') === '1' ? 1 : 0;
+        await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('write_do', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(on).run();
+        return reply(JSON.stringify({ ok: true, write_do: on }));
+      }
       if (url.pathname === '/admin/serve') {   // ?on=1: the phones' m.all answered by the Durable Object copy (saves still Apps Script)
         await ensureSchema(env.DB);
         const on = url.searchParams.get('on') === '1' ? 1 : 0;
@@ -357,7 +363,7 @@ export default {
         const now = Date.now();
         const pc = await env.DB.prepare('SELECT COUNT(DISTINCT k) AS n, MAX(at) AS last FROM payload_cache').first();
         const lv = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(at) AS last FROM last_view WHERE at > ?').bind(now - 3600000).first();
-        const sh = await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('shadow_sent', 'shadow_fail', 'ver', 'serve_do', 'do_served', 'do_fallback')").all();
+        const sh = await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('shadow_sent', 'shadow_fail', 'ver', 'serve_do', 'write_do', 'do_served', 'do_fallback')").all();
         return reply(JSON.stringify({ copies: pc.n, lastCopyMinAgo: pc.last ? Math.round((now - pc.last) / 60000) : null, viewsLastHour: lv.n, lastViewMinAgo: lv.last ? Math.round((now - lv.last) / 60000) : null, meta: sh.results }));
       }
       const stub = env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
@@ -383,10 +389,12 @@ export default {
     try {
       await ensureSchema(env.DB);
       const doStub = () => env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
-      const serveDo = env.APP ? await env.DB.prepare("SELECT v FROM meta WHERE k = 'serve_do'").first().then((r) => !!(r && r.v), () => false) : false;
+      const flags = {};
+      if (env.APP) (await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('serve_do', 'write_do')").all().catch(() => ({ results: [] }))).results.forEach((r) => { flags[r.k] = Number(r.v); });
+      const serveDo = !!flags.serve_do, writeDo = !!flags.write_do;
       const count = (k) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1').bind(k).run().catch(() => {});
       // m.all from the Durable Object copy (no Apps Script wait); anything wrong there -> the old way below
-      if (action === CACHED_ACTION && req && serveDo) {
+      if (action === CACHED_ACTION && req && serveDo && !writeDo) {
         try {
           const r = await doStub().fetch('https://do/internal/api', { method: 'POST', body: bodyText });
           const t = await r.text();
@@ -394,12 +402,25 @@ export default {
         } catch (e) {}
         ctx.waitUntil(count('do_fallback'));
       }
-      if (action === CACHED_ACTION && req) return await cachedAll(env, ctx, req);
+      if (action === CACHED_ACTION && req && !writeDo) return await cachedAll(env, ctx, req);
 
       if (action === 'ping') return reply(JSON.stringify({ ok: true, app: 'SG Data API', via: 'worker', time: new Date().toISOString() }), { 'X-Cache': 'BYPASS' });
       if (action === 'push.key') return reply(JSON.stringify({ ok: true, key: (await vapidKeys(env.DB)).pub }), { 'X-Cache': 'BYPASS' });
 
-      const text = await upstream(env, bodyText);
+      // after the switch (write_do): every call is answered by the Durable Object; Apps Script only reads, as a fallback
+      let text;
+      if (writeDo) {
+        try {
+          const r = await doStub().fetch('https://do/internal/api', { method: 'POST', body: bodyText });
+          text = await r.text();
+          if (!r.ok || text.charAt(0) !== '{') throw new Error('server ' + r.status);
+          ctx.waitUntil(count('do_served'));
+        } catch (e) {
+          ctx.waitUntil(count('do_fallback'));
+          if (!READ_ACTIONS.has(action) || action === 'm.warm') return errorReply('The server is busy — your entry is kept on the phone, try again in a minute', 'BUSY');
+          text = await upstream(env, bodyText);
+        }
+      } else text = await upstream(env, bodyText);
       if (req && (action === 'push.sub' || action === 'push.unsub')) {
         // the app counts a phone as registered only when the Worker really stored it
         const stored = await savePushSub(env, req, text).catch(() => false);
@@ -425,7 +446,8 @@ export default {
       if (wrote) {
         // before answering: the app asks for m.all right after a save and must not get a copy marked current
         await bumpVersion(env.DB).catch(() => {});
-        if (serveDo) {
+        if (writeDo) { /* the Durable Object has it already and sends it to Google itself */ }
+        else if (serveDo) {
           // the Durable Object reads the changed sheets again; the phone's next m.all waits for that (set before replying)
           const master = action === 'admin.importNow' || (action === 'm.warm' && /"imported":true/.test(text));
           await doStub().fetch('https://do/internal/saved', { method: 'POST', body: JSON.stringify({ action, master }) }).catch(() => {});

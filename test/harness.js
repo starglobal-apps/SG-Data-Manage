@@ -69,7 +69,8 @@ global.Session = { getScriptTimeZone: () => 'Asia/Kolkata' };
 global.Utilities = { formatDate: (d, tz, p) => fmt(d, p), getUuid: () => crypto.randomUUID(), sleep() {},
   newBlob: x => ({ getBytes: () => Buffer.from(typeof x === 'string' ? x : Buffer.from(x)), getDataAsString: () => Buffer.from(x).toString('utf8') }),
   computeHmacSha256Signature: (s, k) => Array.from(crypto.createHmac('sha256', k).update(typeof s === 'string' ? s : Buffer.from(s)).digest()),
-  base64EncodeWebSafe: b => Buffer.from(typeof b === 'string' ? b : Buffer.from(b)).toString('base64url'), base64DecodeWebSafe: s => Array.from(Buffer.from(s, 'base64url')) };
+  base64EncodeWebSafe: b => Buffer.from(typeof b === 'string' ? b : Buffer.from(b)).toString('base64url'), base64DecodeWebSafe: s => Array.from(Buffer.from(s, 'base64url')),
+  computeDigest: (alg, s) => Array.from(crypto.createHash('sha256').update(String(s)).digest()).map(b => b > 127 ? b - 256 : b), DigestAlgorithm: { SHA_256: 'SHA_256' }, Charset: { UTF_8: 'UTF_8' } };
 global.ContentService = { createTextOutput: s => ({ _s: s, setMimeType() { return this; }, getContent() { return this._s; } }), MimeType: { JSON: 'json' } };
 global.Logger = { log() {} }; global.ScriptApp = { getProjectTriggers() { throw new Error('no triggers'); } };
 global.Sheets = Sheets;
@@ -109,7 +110,19 @@ seed(SOURCE_IDS.PLAN, 'Making Plan Response for Production', [['h']]);
 // plan row in MASTER DATA col K: L1 / SRN0620A / today: 220 pcs, 20 op + {"Helper":5} = 25 people, 10 h -> rate 0.88
 var md = APP.getSheetByName('MASTER DATA'); md.data[2] = []; md.data[2][10] = JSON.stringify(['ts', 'SRN0620A', 'TOTE', 'FAC666-Line 1-SL001', TODAY.split('-').reverse().join('/'), 'Thu', 220, 1000, '{}', 20, '{"Helper":5}', 25, 10, 220]);
 // ---------- helpers ----------
-function post(body) { if (DO_MODE) return JSON.parse(RT.handle(JSON.stringify(body))); var out = doPost({ postData: { contents: JSON.stringify(body) } }); return JSON.parse(out.getContent()); }
+// DO mode: every call that changed a main sheet is kept as (sheets before, the changes sent out, sheets after); at the end
+// the changes are sent (cloudflare/src/sync/outbox.js) to a copy of the sheets before, which must then equal the sheets after
+var REPLAY = [];
+function extSnap() { var o = {}; Object.keys(SOURCE_IDS).forEach(k => { var id = SOURCE_IDS[k]; if (o[id]) return; o[id] = {}; GG.ssById(id).getSheets().forEach(sh => { o[id][sh.getName()] = { rows: JSON.parse(JSON.stringify(sh.rows)), maxRows: sh.maxRows, maxCols: sh.maxCols }; }); }); return o; }
+function post(body) {
+  if (DO_MODE) {
+    var before = extSnap(), res = JSON.parse(RT.handle(JSON.stringify(body)));
+    var ops = RT.store.all("SELECT id, op FROM outbox WHERE state = 'new' ORDER BY id").map(r => JSON.parse(r.op));
+    if (ops.length) { RT.store.run("UPDATE outbox SET state = 'done' WHERE state = 'new'"); REPLAY.push({ action: body.action, before: before, ops: ops, after: extSnap() }); }
+    return res;
+  }
+  var out = doPost({ postData: { contents: JSON.stringify(body) } }); return JSON.parse(out.getContent());
+}
 var TOK = {}; TOK.rec1 = post({ action: 'login', pin: '2222' }).token; TOK.rec2 = post({ action: 'login', pin: '3333' }).token; TOK.admin = post({ action: 'login', pin: '1111' }).token;
 function call(who, action, p) { return post(Object.assign({}, p || {}, { action: action, token: TOK[who], lang: 'en' })); }
 var L1 = 'FAC666-Line 1-SL001', L2 = 'FAC666-Line 2-SL002', L3 = 'FAC666-Line 3-SL003';
@@ -628,6 +641,20 @@ check('output of a hand-typed line saved for approval: manpower 17, half day spl
 call('rec1', 'att.save', { phone: true, rid: 'a36', date: D36, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 11 }] });
 var it36b = (call('rec1', 'm.att', { factory: '666', date: D36 }).items || []).filter(x => x.dept === L2)[0];
 check('the recorder fills the line in the app: the app attendance wins at once (not the old sheet copy)', it36b && !it36b.fromSheet && it36b.count === 11 && attSheetRows(L2, D36).length === 1, [it36b, attSheetRows(L2, D36)]);
+// ========== 37. switch to Cloudflare: with CF_MASTER set this Apps Script answers reading only, never a save ==========
+var wrongKey = JSON.parse(doGet({ parameter: { cfm: 'not-the-key', v: '1' } }).getContent());
+check('switch: a wrong key changes nothing', wrongKey.ok === false && !PROPS.CF_MASTER, wrongKey);
+var keyFile = require('path').join(__dirname, '../cloudflare/.cfm-key');
+if (require('fs').existsSync(keyFile)) {
+  var on37 = JSON.parse(doGet({ parameter: { cfm: require('fs').readFileSync(keyFile, 'utf8').trim(), v: '1' } }).getContent());
+  check('switch: the right key turns it on', on37.ok && on37.cfMaster === true && PROPS.CF_MASTER === '1', on37);
+} else { PropertiesService.getScriptProperties().setProperty('CF_MASTER', '1'); CF_MASTER_MEM_ = null; }
+var sv37 = call('rec1', 'att.save', { phone: true, rid: 'cf37', date: TODAY, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 3 }] });
+var rd37 = call('rec1', 'm.all', { factory: '666', date: TODAY });
+check('switched: a save is refused (MOVED), reading still works', !sv37.ok && sv37.error === 'MOVED' && rd37.ok, [sv37, rd37.ok]);
+PropertiesService.getScriptProperties().deleteProperty('CF_MASTER'); CF_MASTER_MEM_ = null;
+var sv37b = call('rec1', 'att.save', { phone: true, rid: 'cf37b', date: TODAY, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 3 }] });
+check('switched back: saving works again', sv37b.ok, sv37b);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
@@ -640,4 +667,33 @@ if (DO_MODE) {
   var sortedJ = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
   check('DO store: script properties kept', sortedJ(RT2.GG.props) === sortedJ(GG.props), [RT2.GG.props, GG.props]);
 }
-console.log(RESULTS.join('\n')); console.log('\n' + RESULTS.filter(r => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);
+function printResults() { console.log(RESULTS.join('\n')); console.log('\n' + RESULTS.filter(r => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length); }
+if (!DO_MODE) printResults();
+else (async () => {
+  var { createGoogle } = require('../cloudflare/src/gas/google.js'), { createOutbox } = require('../cloudflare/src/sync/outbox.js');
+  var bad = [], nOps = 0, kinds = {};
+  for (var rec of REPLAY) {
+    var G2 = createGoogle({ tz: 'Asia/Kolkata' });
+    Object.keys(rec.before).forEach(id => Object.keys(rec.before[id]).forEach(n => { var sh = G2.ssById(id).insertSheet(n); sh.maxRows = rec.before[id][n].maxRows; sh.maxCols = rec.before[id][n].maxCols; sh.data = JSON.parse(JSON.stringify(rec.before[id][n].rows)); }));
+    var V = G2.services.Sheets.Spreadsheets;
+    var api = {
+      meta: async id => ({ sheets: V.get(id).sheets.map(s => ({ title: s.properties.title, sheetId: s.properties.sheetId, rows: s.properties.gridProperties.rowCount, cols: s.properties.gridProperties.columnCount })) }),
+      get: async (id, range) => V.Values.get(id, range, {}).values,
+      update: async (id, range, values, input) => V.Values.update({ values: values }, id, range, { valueInputOption: input }),
+      append: async (id, range, values, input) => V.Values.append({ values: values }, id, range, { valueInputOption: input }),
+      batchUpdate: async (id, requests) => V.batchUpdate({ requests: requests }, id),
+    };
+    var list = rec.ops.map((op, i) => ({ id: i + 1, tries: 0, op: op })), marks = {};
+    var mem = { outNext: () => list.filter(x => !marks[x.id]), outMark: (id, st) => { marks[id] = st; } };
+    var r = await createOutbox({ store: mem, api: api }).flush(1000);
+    nOps += rec.ops.length; rec.ops.forEach(o => { kinds[o.kind] = (kinds[o.kind] || 0) + 1; });
+    var notDone = r.sent.filter(x => x.state !== 'done');
+    Object.keys(rec.after).forEach(id => Object.keys(rec.after[id]).forEach(n => {
+      var want = norm(rec.after[id][n].rows), got = norm(G2.ssById(id).getSheetByName(n).rows);
+      if (want !== got) bad.push(rec.action + ' ' + n + ': ' + got.slice(0, 160) + ' || ' + want.slice(0, 160));
+    }));
+    if (notDone.length) bad.push(rec.action + ' not sent: ' + JSON.stringify(notDone).slice(0, 200));
+  }
+  check('outbox: every change the app made to a main sheet (' + nOps + ' changes in ' + REPLAY.length + ' calls: ' + JSON.stringify(kinds) + '), sent to the sheet as it was, gives exactly the app\'s sheet', !bad.length && nOps > 20, bad.slice(0, 5));
+  printResults();
+})();

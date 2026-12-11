@@ -127,10 +127,10 @@ export function createGoogle(opt = {}) {
       const before = (n) => (ext ? getVals(sh, r, col, n, nc) : null);
       const R = {
         setValues(v) {
-          const old = before(v.length);
+          const old = before(v.length), full = ext ? getVals(sh, r, 1, v.length, Math.max(1, sh.getLastColumn())) : null;
           v.forEach((row, i) => { const rr = sh.rows[r - 1 + i] = sh.rows[r - 1 + i] || []; row.forEach((x, j) => { rr[col - 1 + j] = x; }); });
           sh._touch(r - 1);
-          if (ext) external({ kind: 'values', ssId: sh.ss.id, sheet: sh.name, row: r, col, values: copyRows(v), old });
+          if (ext) external({ kind: 'values', ssId: sh.ss.id, sheet: sh.name, row: r, col, values: copyRows(v), old, full, input: 'USER_ENTERED' });
           return R;
         },
         setValue(x) { return R.setValues([[x]]); },
@@ -205,10 +205,10 @@ export function createGoogle(opt = {}) {
       const p = parseRange(ssById(id), range);
       if (p.r1 - 1 + body.values.length > p.sh.maxRows) throw new Error('Range (' + range + ') exceeds grid limits. Max rows: ' + p.sh.maxRows);
       const ext = isExternal(id), nc = Math.max(1, ...body.values.map((r) => r.length));
-      const old = ext ? getVals(p.sh, p.r1, p.c1, body.values.length, nc) : null;
+      const old = ext ? getVals(p.sh, p.r1, p.c1, body.values.length, nc) : null, full = ext ? getVals(p.sh, p.r1, 1, body.values.length, Math.max(1, p.sh.getLastColumn())) : null;
       body.values.forEach((row, i) => { const rr = p.sh.rows[p.r1 - 1 + i] = p.sh.rows[p.r1 - 1 + i] || []; row.forEach((v, j) => { if (v !== null) rr[p.c1 - 1 + j] = v; }); });
       p.sh._touch(p.r1 - 1);
-      if (ext) external({ kind: 'values', ssId: id, sheet: p.sh.name, row: p.r1, col: p.c1, values: copyRows(body.values), old, input: (o && o.valueInputOption) || 'RAW' });
+      if (ext) external({ kind: 'values', ssId: id, sheet: p.sh.name, row: p.r1, col: p.c1, values: copyRows(body.values), old, full, input: (o && o.valueInputOption) || 'RAW' });
       return {};
     },
     batchUpdate(body, id) { (body.data || []).forEach((d) => Values.update({ values: d.values }, id, d.range, { valueInputOption: body.valueInputOption })); return {}; },
@@ -226,7 +226,7 @@ export function createGoogle(opt = {}) {
       const p = parseRange(ssById(id), range), r = p.sh.getLastRow() + 1;
       body.values.forEach((row, i) => { const rr = p.sh.rows[r - 1 + i] = []; row.forEach((v, j) => { rr[p.c1 - 1 + j] = v; }); });
       p.sh._touch(r - 1);
-      if (isExternal(id)) external({ kind: 'append', ssId: id, sheet: p.sh.name, row: r, col: p.c1, values: copyRows(body.values), input: (o && o.valueInputOption) || 'RAW' });
+      if (isExternal(id)) external({ kind: 'append', ssId: id, sheet: p.sh.name, range, row: r, col: p.c1, values: copyRows(body.values), input: (o && o.valueInputOption) || 'RAW' });
       return {};
     },
   };
@@ -293,6 +293,8 @@ export function createGoogle(opt = {}) {
       base64EncodeWebSafe: (b) => b64(b, true),
       base64Encode: (b) => b64(b, false),
       base64DecodeWebSafe: (s) => signed(unb64(s)),
+      computeDigest: (alg, s) => signed(sha256(toBytes(s))),   // SHA_256 only (the code uses no other)
+      DigestAlgorithm: { SHA_256: 'SHA_256' }, Charset: { UTF_8: 'UTF_8' },
       base64Decode: (s) => signed(unb64(s)),
     },
     ContentService: { createTextOutput: (s) => ({ _s: s, setMimeType() { return this; }, getContent() { return this._s; } }), MimeType: { JSON: 'json' } },

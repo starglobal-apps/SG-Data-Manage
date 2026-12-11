@@ -279,7 +279,7 @@ const ver = () => env.DB.sql.prepare("SELECT v FROM meta WHERE k='ver'").get().v
   const DO = { calls: [], fail: false };
   env.APP = { idFromName: () => 'id', get: () => ({ fetch: async (u, init) => {
     DO.calls.push({ path: new URL(u).pathname, body: init && init.body });
-    if (new URL(u).pathname === '/internal/api') return DO.fail ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ ok: true, from: 'do', att: { ok: true }, out: { ok: true }, pms: { ok: true }, rev: null }));
+    if (new URL(u).pathname === '/internal/api') return DO.fail ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ ok: true, from: 'do', action: JSON.parse(init.body).action, att: { ok: true }, out: { ok: true }, pms: { ok: true }, rev: null }));
     return new Response('{"ok":true}');
   } }) };
   const off = await all('tokA'); await settle();
@@ -304,7 +304,19 @@ const ver = () => env.DB.sql.prepare("SELECT v FROM meta WHERE k='ver'").get().v
   const sw = DO.calls.slice(b2).filter((c) => c.path === '/internal/saved');
   check('m.warm that imported: the Durable Object reads MASTER DATA again too', sw.length === 1 && JSON.parse(sw[0].body).master === true, sw);
   GAS.warmImported = false;
-  env.DB.sql.prepare("UPDATE meta SET v = 0 WHERE k = 'serve_do'").run();
+  // the switch: write_do -> every call (saves too) to the Durable Object; it fails -> a save gets BUSY (never Apps Script)
+  env.DB.sql.prepare("INSERT INTO meta (k, v) VALUES ('write_do', 1) ON CONFLICT(k) DO UPDATE SET v = 1").run();
+  const c0 = DO.calls.length, g0 = GAS.calls.length;
+  const m1 = await all('tokA'); const s1 = await post({ action: 'att.save', token: 'tokA', rid: 'w1' }); await settle();
+  const doPaths = DO.calls.slice(c0).map((c) => c.path);
+  check('write mode: m.all and the save both go to the Durable Object, none to Apps Script', m1.json.from === 'do' && s1.json && s1.json.from === 'do' && doPaths.filter((p) => p === '/internal/api').length === 2 && !doPaths.includes('/internal/saved') && GAS.calls.length === g0, [doPaths, GAS.calls.length - g0]);
+  DO.fail = true;
+  const g1 = GAS.calls.length;
+  const s2 = await post({ action: 'att.save', token: 'tokA', rid: 'w2' });
+  const r2 = await post({ action: 'att.get', token: 'tokA' });
+  check('write mode, Durable Object down: a save -> BUSY (not to Apps Script); reading -> Apps Script', s2.json.ok === false && s2.json.error === 'BUSY' && r2.json.ok && GAS.calls.slice(g1).map((c) => c.action).join() === 'att.get', [s2.json, GAS.calls.slice(g1).map((c) => c.action)]);
+  DO.fail = false;
+  env.DB.sql.prepare("UPDATE meta SET v = 0 WHERE k IN ('serve_do', 'write_do')").run();
   delete env.APP;
 }
 

@@ -6,6 +6,14 @@
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'ping') return json_({ ok: true, app: 'SG Data API', time: nowStr_() });
+  // the switch to Cloudflare: ?cfm=<key>&v=1 -> this Apps Script stops saving (the Cloudflare server is the app now);
+  // v=0 -> it saves again (going back). Only with the key whose SHA-256 is CF_KEY_SHA_.
+  if (p.cfm) {
+    if (sha256Hex_(p.cfm) !== CF_KEY_SHA_) return json_({ ok: false });
+    if (str_(p.v) === '1') PropertiesService.getScriptProperties().setProperty('CF_MASTER', '1'); else if (str_(p.v) === '0') PropertiesService.getScriptProperties().deleteProperty('CF_MASTER');
+    CF_MASTER_MEM_ = null;
+    return json_({ ok: true, cfMaster: cfMaster_() });
+  }
   return json_({ ok: true, app: 'SG Data API', hint: 'POST JSON { action, token, ... }' });
 }
 
@@ -18,6 +26,8 @@ function doPost(e) {
     var action = str_(req.action);
     PHONE_REQ_ = str_(req.lang) === 'en';   // the phone app (it always sends lang=en; the web never does)
     var en = str_(req.lang) === 'en', out_ = function(o) { return json_(en ? enReply_(o) : o); };
+    // moved to Cloudflare: here only reading is allowed (a phone that cannot reach Cloudflare), never a save
+    if (cfMaster_() && !CF_READ_[action]) return out_(fail_('MOVED', 'Saving works only on the new server — check the internet and try again'));
     if (action === 'login') return out_(login_(req));
 
     var user = auth_(req.token);
@@ -41,6 +51,17 @@ function doPost(e) {
     return json_(str_(req.lang) === 'en' ? enReply_(fail_('SERVER', String(err && err.message || err))) : fail_('SERVER', String(err && err.message || err)));
   }
 }
+
+// Cloudflare switch (see doGet): CF_MASTER property set -> only these actions are answered here
+var CF_KEY_SHA_ = 'b9ace0197759c301689d4a0b84b8e5f697c41b89541934c156aa00d6b0ca0402';
+var CF_READ_ = { ping: 1, login: 1, me: 1, masters: 1, 'm.all': 1, 'm.att': 1, 'm.out': 1, 'm.pms': 1, 'm.pmsFind': 1, 'm.outDay': 1, 'm.reviewReport': 1,
+  'm.srnReport': 1, 'm.pdr': 1, 'm.sentRows': 1, 'att.get': 1, 'att.status': 1, 'att.prev': 1, 'att.today': 1, 'orders.active': 1, 'hourly.get': 1,
+  'hourly.day': 1, 'hourly.rows': 1, 'hour.get': 1, 'factory.today': 1, 'line.today': 1, 'review.count': 1, 'review.list': 1, 'users.recorders': 1,
+  'users.list': 1, 'staff.list': 1, 'pms.get': 1, 'report.check': 1, 'report.line': 1, 'report.packing': 1, 'report.srn': 1, 'report.endline': 1,
+  'target.get': 1, 'defects.list': 1, 'manpower.get': 1, 'audit.recent': 1 };
+var CF_MASTER_MEM_ = null;
+function cfMaster_() { if (CF_MASTER_MEM_ === null) { try { CF_MASTER_MEM_ = PropertiesService.getScriptProperties().getProperty('CF_MASTER') === '1'; } catch (e) { CF_MASTER_MEM_ = false; } } return CF_MASTER_MEM_; }
+function sha256Hex_(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8).map(function(b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''); }
 
 var ONCE_ACTIONS_ = { 'att.save': 1, 'm.attUpd': 1, 'm.attSync': 1, 'm.outSave': 1, 'm.trCreate': 1, 'm.trDecide': 1 };
 // phone notifications for this save (gas/Notify.js) ride on the reply; a failure there never fails the save

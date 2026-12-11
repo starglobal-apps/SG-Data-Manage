@@ -99,6 +99,29 @@ export function createStore(sql) {
     }
     return wrote;
   }
+  // rows from row index from0 on as Google has them now (the rows before stay): only differing chunks written
+  function replaceFrom(ss, name, from0, rows, opts) {
+    const m = meta(ss, name);
+    if (!m) return replaceRows(ss, name, rows, opts);
+    const first = Math.floor(from0 / CHUNK), cur = {};
+    all('SELECT i, rows FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, name, first).forEach((c) => { cur[c.i] = dec(c.rows); });
+    const head = (cur[first] || []).slice(0, from0 - first * CHUNK);
+    while (head.length < from0 - first * CHUNK) head.push(null);
+    const tail = head.concat(rows);
+    let n = tail.length; while (n > 0 && !tail[n - 1]) n--;
+    const total = first + Math.ceil(n / CHUNK);
+    let wrote = 0;
+    for (let i = first; i < total; i++) {
+      const part = tail.slice((i - first) * CHUNK, Math.min(n, (i - first + 1) * CHUNK)).map((r) => r || null), t = enc(part);
+      if (cur[i] && enc(cur[i]) === t) continue;
+      run('INSERT INTO chunks (ss, name, i, rows) VALUES (?, ?, ?, ?) ON CONFLICT (ss, name, i) DO UPDATE SET rows = excluded.rows', ss, name, i, t);
+      wrote++;
+    }
+    if (Object.keys(cur).some((i) => +i >= total)) { run('DELETE FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, name, total); wrote++; }
+    const nrows = first * CHUNK + n;
+    if (wrote || m.nrows !== nrows) run('UPDATE sheets SET nrows = ?, at = ?' + (opts && opts.maxRows ? ', max_rows = ' + Number(opts.maxRows) + ', max_cols = ' + Number(opts.maxCols) : '') + ' WHERE ss = ? AND name = ?', nrows, Date.now(), ss, name);
+    return wrote;
+  }
   // cut the stored sheet to n rows
   function truncate(ss, name, n) {
     const keep = Math.ceil(n / CHUNK);
@@ -125,7 +148,7 @@ export function createStore(sql) {
   function outCount() { const o = {}; all('SELECT state, COUNT(*) AS n FROM outbox GROUP BY state').forEach((r) => { o[r.state] = r.n; }); return o; }
   function outPurge(days) { run("DELETE FROM outbox WHERE state = 'done' AND done_at < ?", Date.now() - (days || 7) * 86400000); }
 
-  return { init, names, meta, load, save, drop, putRows, replaceRows, truncate, chunkRows, kvGet, kvPut, kvDel, kvPrefix, kvPurge, outAdd, outNext, outMark, outCount, outPurge, all, run };
+  return { init, names, meta, load, save, drop, putRows, replaceRows, replaceFrom, truncate, chunkRows, kvGet, kvPut, kvDel, kvPrefix, kvPurge, outAdd, outNext, outMark, outCount, outPurge, all, run };
 }
 
 // node tests: the Durable Object SQL API on node:sqlite

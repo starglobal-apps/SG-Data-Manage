@@ -39,7 +39,11 @@ async function fakeFetch(url, init) {
   if (u.hostname === 'oauth2.googleapis.com') return ok({ access_token: 'tok', expires_in: 3600 });
   const m = u.pathname.match(/^\/v4\/spreadsheets\/([^/:]+)(?::batchUpdate)?(?:\/values(?::batchGet|\/(.+)))?$/);
   const ss = GOOGLE[m[1]]; if (!ss) return new Response(JSON.stringify({ error: { message: 'The caller does not have permission' } }), { status: 403 });
-  const get = (range) => { const name = decodeURIComponent(range).match(/^'((?:[^']|'')*)'!/)[1].replace(/''/g, "'"); return (ss.sheets[name] || []).map((r) => r.map((v) => render(v, u.searchParams))); };
+  const get = (range) => { const mm = decodeURIComponent(range).match(/^'((?:[^']|'')*)'![A-Z]+(\d+)/), name = mm[1].replace(/''/g, "'"); return (ss.sheets[name] || []).slice(+mm[2] - 1).map((r) => (r || []).map((v) => render(v, u.searchParams))); };
+  const colN = (l) => { let n = 0; for (const ch of l) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
+  const where = (range) => { const r = decodeURIComponent(range).replace(/:append$/, ''), mm = r.match(/^'((?:[^']|'')*)'!([A-Z]+)(\d+)/); return { rows: ss.sheets[mm[1].replace(/''/g, "'")], c: colN(mm[2]), r: +mm[3] }; };
+  if (init && init.method === 'PUT') { const w = where(m[2]), body = JSON.parse(init.body); body.values.forEach((row, i) => { const t = w.rows[w.r - 1 + i] = w.rows[w.r - 1 + i] || []; row.forEach((v, j) => { if (v !== null) t[w.c - 1 + j] = v; }); }); return ok({}); }
+  if (u.pathname.endsWith(':batchUpdate')) { const body = JSON.parse(init.body); body.requests.forEach((q) => { const name = Object.keys(ss.sheets)[q.deleteDimension ? q.deleteDimension.range.sheetId - 100 : 0]; if (q.deleteDimension) ss.sheets[name].splice(q.deleteDimension.range.startIndex, q.deleteDimension.range.endIndex - q.deleteDimension.range.startIndex); }); return ok({}); }
   if (u.pathname.endsWith('/values:batchGet')) return ok({ valueRanges: u.searchParams.getAll('ranges').map((r) => ({ values: get(r) })) });
   if (m[2]) return ok({ values: get(m[2]) });
   return ok({ properties: { title: ss.title, locale: 'en_IN', timeZone: 'Asia/Kolkata' }, sheets: Object.keys(ss.sheets).map((n, i) => ({ properties: { title: n, sheetId: 100 + i, index: i, gridProperties: { rowCount: 1000, columnCount: 40 } } })) });
@@ -102,6 +106,32 @@ check('check: a sheet not shared shows the Google error', ck2.sources.find((s) =
   await dobj.fetch(new Request('https://do/internal/saved', { method: 'POST', body: JSON.stringify({ action: 'users.save', master: false }) }));
   const me2 = await ask();
   check('after /internal/saved the next call waits for the new copy (sees the change)', me2.ok && me2.user && me2.user.name === 'Admin Renamed', me2);
+}
+
+// ---------- write mode: saves happen here; the app sheets go to the app spreadsheet; main sheets read again only when safe ----------
+{
+  const state = { storage: { sql, transactionSync: txn, setAlarm: async () => {}, deleteAlarm: async () => {} }, waitUntil: () => {} };
+  const dobj = new AppDO(state, env);
+  const m = await dobj.fetch(new Request('https://do/admin/mode?m=write')).then((r) => r.json());
+  const tok = dobj.core.runtime().GAS.get('makeToken_')('admin');
+  const r = await dobj.fetch(new Request('https://do/internal/api', { method: 'POST', body: JSON.stringify({ action: 'staff.save', token: tok, lang: 'en', name: 'New Sup', kind: 'Supervisor', factory: '666' }) })).then((x) => x.json());
+  await dobj.flushSoon();
+  const gs = GOOGLE[APPID].sheets.SETTINGS;
+  check('write mode: a save runs here and the app sheet (SETTINGS) is written to the app spreadsheet', m.mode === 'write' && r.ok && gs.some((x) => x && x[0] === 'STAFF' && x[1] === 'New Sup'), [m, r, gs]);
+  GOOGLE[APPID].sheets.USERS[1][1] = 'Changed in Google';
+  await dobj.core.refreshAll();
+  const users = dobj.core.runtime().GAS.get('readTab_')('USERS');
+  check('write mode: the app sheets are not read back from Google (they live here now)', users[0].name !== 'Changed in Google', users[0]);
+  // someone types a row in karigar att: read before a save that writes there (tail), unless a change of ours is still waiting
+  GOOGLE[ids.ATT].sheets[' karigar att_666'].push(['', '', '11-Dec-2026', 'FAC666', 'HR-LINE', 'Operator', 8, 3]);
+  dobj.core.store.outAdd({ kind: 'values', ssId: ids.ATT, sheet: ' karigar att_666', row: 99, col: 3, values: [['x']], old: [[]] });
+  await dobj.core.tailSync(['ATT'], 300, true);
+  const kg1 = dobj.core.runtime().GG.services.Sheets.Spreadsheets.Values.get(ids.ATT, "' karigar att_666'!E1:E", {}).values.map((x) => x[0]);
+  dobj.core.store.run("UPDATE outbox SET state = 'done' WHERE state = 'new'");
+  await dobj.core.tailSync(['ATT'], 300, true);
+  const kg2 = dobj.core.runtime().GG.services.Sheets.Spreadsheets.Values.get(ids.ATT, "' karigar att_666'!E1:E", {}).values.map((x) => x[0]);
+  check('main sheet with our change still waiting: not read back; after it is sent: the typed row comes in', kg1.indexOf('HR-LINE') < 0 && kg2.indexOf('HR-LINE') >= 0, [kg1, kg2]);
+  await dobj.fetch(new Request('https://do/admin/mode?m=read'));
 }
 
 // ---------- Worker: /admin/* only with the right key ----------

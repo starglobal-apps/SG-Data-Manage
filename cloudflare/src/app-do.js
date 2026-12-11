@@ -1,7 +1,7 @@
 // app-do.js — the Durable Object that will hold the app's data and run the gas code (one instance, name 'main').
 // SQLite-backed (Workers Free). For now only admin routes (copy from Google, status); the phone still uses Apps Script.
 // A plain class (state, env) so node tests can import the Worker without Cloudflare-only modules.
-import { createCore } from './do-core.js';
+import { createCore, PRE_SYNC } from './do-core.js';
 
 const SYNC_MIN = 5;
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -29,9 +29,20 @@ export class AppDO {
     })().finally(() => { this.busy = null; this.busyKind = null; });
     return this.busy;
   }
+  // write mode: what the saves changed goes to Google right after the reply; one send at a time, again if asked meanwhile
+  flushSoon() {
+    if (this.flushing) { this.flushAgain = true; return this.flushing; }
+    this.flushing = (async () => {
+      do { this.flushAgain = false; try { await this.core.flushAll(); } catch (e) {} } while (this.flushAgain);
+    })().finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
   async alarm() {
     if (this.core.store.kvGet('cfg:autosync') !== 'on') return;
-    try { await this.refresh('all'); } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
+    try {
+      if (this.core.isWrite()) await this.flushSoon();   // changes that could not be sent yet (Google busy)
+      await this.refresh('all');
+    } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
   }
   async fetch(request) {
     const u = new URL(request.url), p = u.pathname.replace(/^\/admin\//, '');
@@ -42,12 +53,23 @@ export class AppDO {
       if (p === 'copy') return json(await this.core.copy(String(u.searchParams.get('src') || '')));
       if (p === 'refresh') { await this.refresh('all'); return json(this.core.status()); }
       if (p === 'shadow') return json(this.core.shadowReport());
+      if (p === 'mode') return json(this.core.setMode(String(u.searchParams.get('m') || '')));
+      if (p === 'flush') { await this.flushSoon(); return json(this.core.status()); }
       if (p === 'compare') return json(await this.core.compareAll(u.searchParams.get('date') || '', u.searchParams.get('b') || ''));
       if (p === 'try') return json(this.core.tryAll(u.searchParams.get('user') || '', u.searchParams.get('factory') || '666', u.searchParams.get('date') || ''));
       if (p === 'prop' && request.method === 'POST') { const b = await request.json(); return json(this.core.setProp(b.name, b.value)); }
       // from the Worker: answer a phone call from the copy (after any refresh that is running)
       if (u.pathname === '/internal/api' && request.method === 'POST') {
         const body = await request.text();
+        if (this.core.isWrite()) {
+          // the app lives here: a save runs here; the main sheets it may write are read again first, sent to Google after
+          const action = (/"action"\s*:\s*"([A-Za-z0-9_.]+)"/.exec(body) || [])[1] || '';
+          if (PRE_SYNC[action]) await this.core.preSync(action);
+          const text = this.core.runtime().handle(body);
+          const ob = this.core.store.outCount();
+          if (ob.new || ob.retry || this.core.store.kvPrefix('export:').length) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
+          return new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+        }
         if (this.busy && this.busyKind !== 'all') await this.busy;   // after a save: wait for it; the 5-min refresh: no wait
         return new Response(this.core.runtime().handle(body), { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
       }

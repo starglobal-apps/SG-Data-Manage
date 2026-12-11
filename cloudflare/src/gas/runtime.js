@@ -12,7 +12,7 @@ import { createStore } from './store.js';
 const KEEP_CACHE = /^(rid:|tok:)/;          // cache entries that must survive a restart (a save applied only once)
 const MEM_BUDGET = 40 * 1024 * 1024;       // ~bytes of sheet JSON kept in memory (Durable Object: 128 MB in all)
 
-export function createRuntime({ sql, txn, sourceIds, appId }) {
+export function createRuntime({ sql, txn, sourceIds, appId, onCommit }) {
   const store = createStore(sql);
   store.init();
   const tx = txn || ((fn) => fn());
@@ -78,6 +78,7 @@ export function createRuntime({ sql, txn, sourceIds, appId }) {
       e.forEach((op) => store.outAdd(op));
     });
     d.forEach((x) => sizes.set(x.sh, estimate(x.sh._data || [])));
+    if (onCommit) { try { onCommit(d.map((x) => ({ ss: x.ss, name: x.sh.name, from: x.from })), e.length); } catch (err) {} }
     return { sheets: d.length, chunks, ops: e.length };
   }
 
