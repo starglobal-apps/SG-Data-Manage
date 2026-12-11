@@ -56,6 +56,14 @@ export class AppDO {
       if (p === 'shadow') return json(this.core.shadowReport());
       if (p === 'mode') return json(this.core.setMode(String(u.searchParams.get('m') || '')));
       if (p === 'flush') { await this.flushSoon(); return json(this.core.status()); }
+      // the tabs of a source spreadsheet, with the header rows of one of them (to find where data is kept)
+      if (p === 'sheets') {
+        const ids = JSON.parse(this.env.SOURCE_IDS || '{}'), id = ids[String(u.searchParams.get('src') || '')];
+        if (!id) return json({ ok: false, error: 'unknown source' }, 400);
+        const g = this.core.sheetsApi(), m = await g.meta(id), one = u.searchParams.get('sheet');
+        const head = one ? await g.get(id, "'" + one.replace(/'/g, "''") + "'!A1:AZ4", { render: 'FORMATTED_VALUE' }) : null;
+        return json({ ok: true, title: m.title, sheets: m.sheets.map((x) => x.title + ' (' + x.rows + 'x' + x.cols + ')'), head });
+      }
       if (p === 'outbox') return json(this.core.store.all("SELECT id, at, state, tries, err, substr(op, 1, 160) AS op FROM outbox WHERE state != 'done' ORDER BY id LIMIT 50"));
       if (p === 'retry') { this.core.store.run("UPDATE outbox SET state = 'retry' WHERE state IN ('failed', 'conflict')"); await this.flushSoon(); return json(this.core.status()); }
       if (p === 'export') return json({ ok: true, done: await this.core.exportApp() });   // app sheets -> app spreadsheet now
