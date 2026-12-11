@@ -722,6 +722,14 @@ var a41 = (pk41.rows || []).filter(r => r.srn === 'SRN0620A')[0], b41 = (pk41.ro
 check('packing day: plan = 3600 × man-hours of the bulletin roles (press 24 + checker 36 + helper 24) ÷ bulletin time 60 = 5040, packed 500', pk41.ok && a41 && a41.plan === 5040 && a41.packed === 500 && a41.floors === 'FAC666-Packing Ground', [pk41.message, a41]);
 check('packing day: SRN without a packing bulletin shown without a plan; total till the date = the days up to it', b41 && b41.noSam && b41.plan === '' && b41.packed === 120 && a41.ovPacked === 500 && a41.ovPlan === 5040, [b41, a41]);
 check('packing day: bad date refused', !call('admin', 'm.packDay', { factory: '666', date: 'x' }).ok);
+// ========== 42. SRN report plan like Production Planning's detail output report: 3600 × man-hours ÷ SAM × learning curve of the plan ==========
+var rp42 = call('rec1', 'm.srnReport', { factory: '666', srn: 'SRN0620A', dept: L1 });
+var rows42 = (rp42.rows || []).filter(x => x.src !== 'loading' && x.mh > 0), sam42 = samSecOf_('SRN0620A').sec;
+var bad42 = rows42.filter(x => x.plan !== Math.round(3600 * x.mh / sam42 * hourlyLcFromPlan_(x.date, L1, 'SRN0620A')));
+var t42 = rows42.filter(x => hourlyLcFromPlan_(x.date, L1, 'SRN0620A') === 1 && x.plan > 0)[0];
+check('SRN report: every row\'s plan = 3600 × man-hours ÷ SAM × plan learning curve (a day at LC 1: 3600 × man-hours ÷ SAM)', rp42.ok && rows42.length > 0 && !bad42.length && t42 && t42.plan === Math.round(3600 * t42.mh / sam42), [bad42.slice(0, 2), rows42.map(x => [x.date, x.mh, x.plan]), sam42]);
+var b42 = rows42.filter(x => x.date < '2026-01-01' || hourlyLcFromPlan_(x.date, L1, 'SRN0620A') === 0)[0];
+check('SRN report: a day before the line\'s plan starts has plan 0 (as Production Planning)', !b42 || b42.plan === 0, b42);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

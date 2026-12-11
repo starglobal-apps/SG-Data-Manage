@@ -3649,7 +3649,10 @@ function outputReport_(factory, srn, onlyDept, curId) {
   Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
   var heads = {}, rowsBy = {};
   var headOf = function(d) { return heads[d] = heads[d] || { factory: 'FAC' + factory, srn: srn, line: d, incharge: '', supervisor: '', junior: '' }; };
-  var push = function(d, x) { (rowsBy[d] = rowsBy[d] || []).push(x); };
+  var push = function(d, x) {
+    if (x.mh === undefined) x.mh = (num_(x.op) + num_(x.r1) + num_(x.r2) + num_(x.r3) + num_(x.r4) + num_(x.r5)) * num_(x.hours);
+    (rowsBy[d] = rowsBy[d] || []).push(x);
+  };
   var want = function(d) { return d && (!onlyDept || d === onlyDept); };
   // 1) the main stitching sheet
   var v = Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A" + T.minRow + ':AB', { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || [];
@@ -3671,7 +3674,8 @@ function outputReport_(factory, srn, onlyDept, curId) {
     var p = parseJsonObj_(r.payload), h = headOf(d);
     push(d, { id: str_(r.id), date: str_(r.date), shift: str_(r.shift) || 'Final', plan: p.plan === undefined ? '' : p.plan, actual: num_(p.output), remark: str_(p.reason),
               op: p.operators !== undefined ? num_(p.operators) : num_(p.manpower), r1: num_(p.r1), r2: num_(p.r2), r3: num_(p.r3), r4: num_(p.r4), r5: num_(p.r5),
-              hours: num_(p.hours), src: 'app', status: st, by: str_(r.submitted_by) });
+              hours: num_(p.hours), src: 'app', status: st, by: str_(r.submitted_by),
+              mh: (p.splits || []).length ? p.splits.reduce(function(t, g) { return t + (num_(g.operators) + num_(g.r1) + num_(g.r2) + num_(g.r3) + num_(g.r4) + num_(g.r5)) * num_(g.hours); }, 0) : undefined });
     h.incharge = h.incharge || str_(p.incharge); h.supervisor = h.supervisor || str_(p.supervisor);
   });
   // 3) loading challans of this SRN
@@ -3693,7 +3697,7 @@ function outputReport_(factory, srn, onlyDept, curId) {
       if (!y) { byKey[k] = x; return; }
       if (x.src === 'app' || y.src === 'app') { if (x.src === 'app' && y.src !== 'app') byKey[k] = x; return; }   // waiting output replaces nothing already in the sheet
       // several sheet rows of one day (half day / absent split rows): add them up, longest hours
-      ['plan', 'actual', 'op', 'r1', 'r2', 'r3', 'r4', 'r5'].forEach(function(f) { if (x[f] !== '' && x[f] !== undefined) y[f] = (y[f] === '' ? 0 : num_(y[f])) + num_(x[f]); });
+      ['plan', 'actual', 'op', 'r1', 'r2', 'r3', 'r4', 'r5', 'mh'].forEach(function(f) { if (x[f] !== '' && x[f] !== undefined) y[f] = (y[f] === '' ? 0 : num_(y[f])) + num_(x[f]); });
       y.hours = Math.max(num_(y.hours), num_(x.hours)); if (x.remark) y.remark = [y.remark, x.remark].filter(String).join(' · ');
     });
     (ld[d] || []).forEach(function(l) {
@@ -3702,6 +3706,15 @@ function outputReport_(factory, srn, onlyDept, curId) {
       x.challan = (x.challan ? x.challan + ', ' : '') + l.challan; x.load = num_(x.load) + l.qty;
     });
     var list = Object.keys(byKey).sort().map(function(k) { return byKey[k]; }), cum = 0, loadCum = 0;
+    // plan output like Production Planning-Making's detail output report (user, 11 Dec 2026): 3600 × man-hours (operator +
+    // helper, paster, thread cutter, endline QC, hand needle; each row with its own hours) ÷ SAM seconds × the learning
+    // curve of the line + SRN that day from the plan sheet (before the plan 0, after it 1). No SAM: the sheet's plan.
+    var sam = null; try { sam = samSecOf_(srn); } catch (e) {}
+    if (sam && sam.sec > 0) list.forEach(function(x) {
+      if (x.src === 'loading') return;
+      var lc = 1; try { lc = hourlyLcFromPlan_(x.date, d, srn); } catch (e) {}
+      x.plan = Math.round(3600 * num_(x.mh) / sam.sec * lc);
+    });
     list.forEach(function(x) {
       cum += num_(x.actual); x.total = cum; loadCum += num_(x.load); x.loadTotal = loadCum;
       x.variance = x.plan === '' || x.plan === null ? '' : num_(x.plan) - num_(x.actual);
@@ -6808,4 +6821,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18568,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:110165,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18568,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:111188,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
