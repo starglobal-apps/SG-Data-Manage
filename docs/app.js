@@ -7,7 +7,7 @@
   // Cloudflare Worker in front of Apps Script (cloudflare/): m.all comes from its D1 cache. Empty = call Apps Script directly.
   var WORKER_URL = (window.SG_CONFIG && window.SG_CONFIG.WORKER_URL) || '';
   var VERSION = '2.0';
-  var BUILD = 'v123';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
+  var BUILD = 'v124';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
@@ -345,6 +345,8 @@
   function deptsFor(factory, cat) {
     var list = M('DEPT').filter(function (d) { return d.factory === factory && (!cat || d.extra === cat) && (d.extra === 'STITCH' || d.extra === 'PACKING'); });
     if (state.user && state.user.depts && state.user.depts.length) list = list.filter(function (d) { return state.user.depts.indexOf(d.key) >= 0; });
+    // a supervisor of an incharge: the incharge's lines (the server's attendance line list)
+    else if (state.user && state.user.role === 'Supervisor' && state.user.staff && window.SG && window.SG.paLines) list = list.filter(function (d) { return window.SG.paLines.indexOf(d.key) >= 0; });
     return list.sort(function (a, b) { return (catOrder(a.extra) - catOrder(b.extra)) || a.key.localeCompare(b.key); });
   }
   function deptCategory(dept) { var d = M('DEPT').filter(function (x) { return x.key === dept; })[0]; return d ? d.extra : ''; }

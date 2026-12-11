@@ -2996,7 +2996,7 @@ function mAtt_(req, user) {
   var depts = writableDepts_(user, factory), st = statusMap_(date, factory), slot = date === todayStr_() ? mNowSlot_() : '17-18';
   var attDay = readDaily_(CFG.TABS.ATT_DAILY).filter(function(r) { return str_(r.date) === date && str_(r.factory) === factory; });
   var events = readDaily_(CFG.TABS.MANPOWER_EVENTS).filter(function(r) { return str_(r.date) === date && str_(r.factory) === factory; });
-  var sheet = sheetAttAgg_();
+  var sheet = sheetAttAgg_(), userLines = Array.isArray(user.depts) ? user.depts : csv_(user.depts);
   var wa = { depts: [], att: {}, attRoles: {}, attSrn: {}, eventList: [], mpNow: {} };
   var items = [], pick = [];
   depts.forEach(function(d) {
@@ -3017,7 +3017,9 @@ function mAtt_(req, user) {
     }
     var otCount = ot.length ? ot.reduce(function(t, r) { return t + num_(r.count); }, 0) : (shO ? shO.count : 0);
     var owners = count ? attOwners_(fin, date, d.dept, 'Final') : [], mineLine = lineVisible_(user, owners, d.dept);
-    pick.push({ dept: d.dept, cat: d.cat, filled: count > 0, by: count && !mineLine ? owners.join(', ') : '' });
+    // the "fill attendance" line list: only the lines this user has access to (user, 11 Dec 2026) — his ticked lines
+    // (none ticked = all), a supervisor of an incharge: the incharge's lines (writableDepts_ already), admin / manager: all
+    if (isManager_(user) || !userLines.length || userLines.indexOf(d.dept) >= 0 || supLines_(user)) pick.push({ dept: d.dept, cat: d.cat, filled: count > 0, by: count && !mineLine ? owners.join(', ') : '' });
     if (!count || !mineLine) return;   // filled by another recorder: not on this recorder's list
     var ev = mEvents_(events, d.dept), mpNow = fromSheet ? count : mpAtSlot_(attDay, events, d.dept, slot);
     var rolesNow = fromSheet ? roles : rolesAtSlot_(attDay, events, d.dept, slot);   // people there now (half day / absent / transfers): the hourly target
@@ -6732,4 +6734,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18519,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:105218,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18519,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:105630,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

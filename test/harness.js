@@ -301,7 +301,7 @@ check('transfer to L2: request shows for New Rec (L2 recorder), not for Ravi, an
 var r1L3 = call('rec1', 'att.save', { phone: true, rid: 'r1L3', date: TODAY, factory: '666', dept: L3, shift: 'Final', srn: 'SRN0620A', floor: 'Second', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 7 }] });
 var A1 = attOf('rec1'), A2 = attOf('rec2');
 check('Ravi (not assigned L3) can fill L3 on the phone', r1L3.ok, r1L3);
-check('picker lists every line of the factory for every recorder', [L1, L2, L3].every(d => A2.lines.some(l => l.dept === d)) && [L1, L2, L3].every(d => A1.lines.some(l => l.dept === d)), A2.lines.map(l => l.dept));
+check('picker lists only the lines the recorder has access to (user, 11 Dec 2026): Ravi L1 L2, Mohan L3', A1.lines.map(l => l.dept).join() === [L1, L2].join() && A2.lines.map(l => l.dept).join() === L3, [A1.lines.map(l => l.dept), A2.lines.map(l => l.dept)]);
 check('L3 card: Ravi sees it, Mohan (assigned L3) does not; picker tells Mohan whose it is', A1.items.some(x => x.dept === L3) && !A2.items.some(x => x.dept === L3) && A2.lines.filter(l => l.dept === L3)[0].by === 'Ravi', [A2.items.map(x => x.dept), A2.lines]);
 var O1 = call('rec1', 'm.out', { factory: '666' }), O2 = call('rec2', 'm.out', { factory: '666' });
 var hasL3 = o => (o.groups || []).some(g => g.lines.some(l => l.dept === L3 && l.date === TODAY));
@@ -698,7 +698,7 @@ call('admin', 'users.save', { user_id: uid39, name: 'Jeetu Sup', pin: '6611', ro
 var b39 = call('sup', 'm.all', { factory: '666', date: TODAY });
 check('moved to another incharge (admin picks the new one): now that incharge\'s lines (L1), not the old ones', (b39.att.lines || []).map(x => x.dept).join() === L1 && b39.pmsIn.code === 'SG00393', [(b39.att.lines || []).map(x => x.dept), b39.pmsIn && b39.pmsIn.code]);
 var r39 = call('rec1', 'm.all', { factory: '666', date: TODAY });
-check('a recorder (no incharge) keeps every line of the factory in the picker', (r39.att.lines || []).length >= 3, (r39.att.lines || []).length);
+check('a recorder (no incharge): his ticked lines in the picker (L1, L2)', (r39.att.lines || []).map(x => x.dept).join() === [L1, L2].join(), (r39.att.lines || []).map(x => x.dept));
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
