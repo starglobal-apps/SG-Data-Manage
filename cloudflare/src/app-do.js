@@ -1,7 +1,7 @@
 // app-do.js — the Durable Object that will hold the app's data and run the gas code (one instance, name 'main').
 // SQLite-backed (Workers Free). For now only admin routes (copy from Google, status); the phone still uses Apps Script.
 // A plain class (state, env) so node tests can import the Worker without Cloudflare-only modules.
-import { createCore, PRE_SYNC } from './do-core.js';
+import { createCore, PRE_SYNC, exportDue } from './do-core.js';
 
 const SYNC_MIN = 5;
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -80,7 +80,7 @@ export class AppDO {
           if (PRE_SYNC[action]) await this.core.preSync(action);
           const text = this.core.runtime().handle(body);
           const ob = this.core.store.outCount();
-          if (ob.new || ob.retry || (this.core.store.kvGet('cfg:export') === 'on' && this.core.store.kvPrefix('export:').length)) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
+          if (ob.new || ob.retry || exportDue(this.core.store)) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
           return new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
         }
         if (this.busy && this.busyKind !== 'all') await this.busy;   // after a save: wait for it; the 5-min refresh: no wait

@@ -117,10 +117,10 @@ check('check: a sheet not shared shows the Google error', ck2.sources.find((s) =
   const r = await dobj.fetch(new Request('https://do/internal/api', { method: 'POST', body: JSON.stringify({ action: 'staff.save', token: tok, lang: 'en', name: 'New Sup', kind: 'Supervisor', factory: '666' }) })).then((x) => x.json());
   await dobj.flushSoon();
   const gs0 = JSON.stringify(GOOGLE[APPID].sheets.SETTINGS);
-  check('write mode: a save runs here; the app spreadsheet copy is off (nothing written there)', m.mode === 'write' && r.ok && gs0.indexOf('New Sup') < 0, [m, r]);
+  check('write mode: a save runs here; SETTINGS (like USERS) is written to the app spreadsheet', m.mode === 'write' && r.ok && gs0.indexOf('New Sup') >= 0, [m, r]);
   const ex = await dobj.fetch(new Request('https://do/admin/export')).then((x) => x.json());
   const gs = GOOGLE[APPID].sheets.SETTINGS;
-  check('...but /admin/export writes what changed since the switch to the app spreadsheet (going back)', ex.ok && ex.done.some((x) => /^SETTINGS/.test(x)) && gs.some((x) => x && x[0] === 'STAFF' && x[1] === 'New Sup'), [ex, gs]);
+  check('...and /admin/export writes the rest (OUTPUT, the audit row) to the app spreadsheet (going back)', ex.ok && ex.done.some((x) => /^OUTPUT/.test(x)) && gs.some((x) => x && x[0] === 'STAFF' && x[1] === 'New Sup'), [ex, gs]);
   GOOGLE[APPID].sheets.USERS[1][1] = 'Changed in Google';
   await dobj.core.refreshAll();
   const users = dobj.core.runtime().GAS.get('readTab_')('USERS');

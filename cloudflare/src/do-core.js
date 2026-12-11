@@ -26,6 +26,9 @@ const DATES_AS = { COST: 'SERIAL_NUMBER' };
 export const APP_SHEETS = ['USERS', 'SETTINGS', 'ATTENDANCE', 'OUTPUT', 'MASTER DATA'];
 // after the switch these are written back to the app spreadsheet (a copy to look at / to go back to Apps Script)
 export const APP_EXPORT = ['USERS', 'SETTINGS', 'ATTENDANCE', 'OUTPUT'];
+// always written to the app spreadsheet (users and settings are looked at there); ATTENDANCE / OUTPUT only with cfg:export
+export const APP_EXPORT_ALWAYS = ['USERS', 'SETTINGS'];
+export function exportDue(store) { return APP_EXPORT.some((n) => store.kvGet('export:' + n) !== null && (APP_EXPORT_ALWAYS.indexOf(n) >= 0 || store.kvGet('cfg:export') === 'on')); }
 // saves that may write the main sheets: their last rows are read from Google first (others may have typed rows)
 export const PRE_SYNC = {
   'att.save': ['ATT'], 'm.attUpd': ['ATT'], 'm.attSync': ['ATT'], 'manpower.save': ['ATT'], 'manpower.delete': ['ATT'], 'm.trDecide': ['ATT'],
@@ -218,10 +221,10 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     return out;
   }
   // the app sheets changed here, written to the app spreadsheet (values only; dates as date numbers)
-  async function exportApp() {
+  async function exportApp(only) {
     const g = sheetsApi(), id = appId(), out = [];
     if (!id) return out;
-    for (const name of APP_EXPORT) {
+    for (const name of only || APP_EXPORT) {
       const from = store.kvGet('export:' + name); if (from === null) continue;
       const got = store.load('APP', name); if (!got) { store.kvDel('export:' + name); continue; }
       const rows = got.data; let n = rows.length; while (n > 0 && !rows[n - 1]) n--;
@@ -245,7 +248,9 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     let tail = []; try { if (srcs.length) tail = await tailSync(srcs, 300, true); } catch (e) { logs.push('tail ' + e.message); }
     // the app spreadsheet copy is off (user, 11 Dec 2026: data goes only to the main sheets); what changed is still
     // remembered, so /admin/export can fill the app spreadsheet in one go (going back to Apps Script)
-    let ex = []; try { if (isWrite() && store.kvGet('cfg:export') === 'on') ex = await exportApp(); } catch (e) { logs.push('export ' + e.message); }
+    // app spreadsheet: users + settings always (11 Dec 2026, user: users added in the app must show in the sheet);
+    // attendance / output only when switched on (/admin/exportmode) — they go to the main sheets
+    let ex = []; try { if (isWrite()) ex = await exportApp(store.kvGet('cfg:export') === 'on' ? APP_EXPORT : APP_EXPORT_ALWAYS); } catch (e) { logs.push('export ' + e.message); }
     const res = { at: new Date().toISOString(), sent: r.sent, logs, tail, export: ex, left: store.outCount() };
     if (r.sent.length || ex.length) store.kvPut('flush:last', JSON.stringify(res));
     return res;
