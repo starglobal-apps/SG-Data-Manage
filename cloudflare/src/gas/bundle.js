@@ -815,7 +815,7 @@ var CFG = {
     TRANSFERS: ['date', 'time']
   },
 
-  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge', 'Quality Incharge', 'Quality Supervisor'],
+  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge', 'Quality Manager', 'Quality Incharge', 'Quality Supervisor'],
   // phone tabs the admin can give a user (Main -> Users); none ticked = the usual tabs of the role
   PHONE_TABS: ['matt', 'mout', 'mpms', 'mrep', 'mday', 'mqa'],
 
@@ -4949,7 +4949,7 @@ var QA_T = {
   finalDef: { srcKey: 'ENDLINE', sheet: 'Quality Final Defects', keyCol: 1, minRow: 2,
     cols: { 1: 'stamp', 2: 'date', 3: 'srn', 4: 'line', 5: 'floor', 6: 'checker', 7: 'defect', 8: 'qty' } }
 };
-var QA_UPLOAD_ROLES = ['Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
+var QA_UPLOAD_ROLES = ['Quality Manager', 'Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
 function qaCanUpload_(user) { return QA_UPLOAD_ROLES.indexOf(str_(user && user.role)) >= 0; }
 
 // ---------- small helpers (as in the DEO dashboard) ----------
@@ -7715,4 +7715,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18875,AttSync.js:9274,Attendance.js:17582,Config.js:12787,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:113139,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Quality.js:47735,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18875,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:113139,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Quality.js:47754,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

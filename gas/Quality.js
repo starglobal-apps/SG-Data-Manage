@@ -23,7 +23,7 @@ var QA_T = {
   finalDef: { srcKey: 'ENDLINE', sheet: 'Quality Final Defects', keyCol: 1, minRow: 2,
     cols: { 1: 'stamp', 2: 'date', 3: 'srn', 4: 'line', 5: 'floor', 6: 'checker', 7: 'defect', 8: 'qty' } }
 };
-var QA_UPLOAD_ROLES = ['Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
+var QA_UPLOAD_ROLES = ['Quality Manager', 'Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
 function qaCanUpload_(user) { return QA_UPLOAD_ROLES.indexOf(str_(user && user.role)) >= 0; }
 
 // ---------- small helpers (as in the DEO dashboard) ----------

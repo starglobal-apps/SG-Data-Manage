@@ -40,7 +40,7 @@ var CFG = {
     TRANSFERS: ['date', 'time']
   },
 
-  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge', 'Quality Incharge', 'Quality Supervisor'],
+  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge', 'Quality Manager', 'Quality Incharge', 'Quality Supervisor'],
   // phone tabs the admin can give a user (Main -> Users); none ticked = the usual tabs of the role
   PHONE_TABS: ['matt', 'mout', 'mpms', 'mrep', 'mday', 'mqa'],
 

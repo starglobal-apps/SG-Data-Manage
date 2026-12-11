@@ -9,7 +9,7 @@ import Anthropic from '@anthropic-ai/sdk';
 const MODEL = 'claude-opus-5-5';
 const MAX_IMAGES = 20, MAX_IMG_B64 = 1900000, STUCK_MS = 10 * 60000, KEEP_MS = 45 * 86400000, VERIFY_BUDGET_MS = 150000;
 const REVIEW_ROLES = ['Admin'];
-const UPLOAD_ROLES = ['Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
+const UPLOAD_ROLES = ['Quality Manager', 'Quality Incharge', 'Quality Supervisor', 'Admin', 'Manager'];
 export const QA_ACTIONS = new Set(['qa.home', 'qa.list', 'qa.get', 'qa.photo', 'qa.new', 'qa.img', 'qa.go', 'qa.save', 'qa.approve', 'qa.reject', 'qa.retry', 'qa.del']);
 
 // the Claude call: photos + prompt -> { text, truncated }. Server-side fallback on a policy decline (default routing).
@@ -106,7 +106,7 @@ export function createQa({ sql, runtime, read, now = () => Date.now() }) {
       return out;
     }
     if (a === 'qa.new') {
-      if (UPLOAD_ROLES.indexOf(String(user.role || '')) < 0) return fail('PERM', 'Only Quality Incharge / Supervisor');
+      if (UPLOAD_ROLES.indexOf(String(user.role || '')) < 0) return fail('PERM', 'Only Quality Manager / Incharge / Supervisor');
       const type = ['endline', 'final', 'quality'].indexOf(String(req.type)) >= 0 ? String(req.type) : 'quality';
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.date || '')) ? String(req.date) : '';
       if (!date) return fail('VAL', 'Select the date of the sheets');

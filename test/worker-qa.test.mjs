@@ -9,7 +9,7 @@ const RESULTS = [];
 const check = (name, ok, info) => RESULTS.push((ok ? 'PASS ' : 'FAIL ') + name + (!ok && info !== undefined ? ' -> ' + JSON.stringify(info).slice(0, 500) : ''));
 
 const USERS = { tq: { user_id: 'U1', name: 'Quality Sup', role: 'Quality Supervisor', factory: '666' }, tq2: { user_id: 'U2', name: 'Other QS', role: 'Quality Supervisor', factory: '666' },
-  ta: { user_id: 'A1', name: 'Admin', role: 'Admin', factory: '666' }, tr: { user_id: 'R1', name: 'Recorder', role: 'Data Collector', factory: '666' } };
+  tm: { user_id: 'M1', name: 'Quality Mgr', role: 'Quality Manager', factory: '' }, ta: { user_id: 'A1', name: 'Admin', role: 'Admin', factory: '666' }, tr: { user_id: 'R1', name: 'Recorder', role: 'Data Collector', factory: '666' } };
 const written = [];
 let writeFails = false;
 const GAS = {
@@ -41,6 +41,8 @@ const call = (tok, action, p) => qa.handle(Object.assign({ token: tok, action },
   check('no token -> login again', (await call('x', 'qa.home')).error === 'AUTH');
   check('a recorder cannot upload quality photos', (await call('tr', 'qa.new', { type: 'endline', date: '2026-12-10' })).error === 'PERM');
   check('a date is needed', (await call('tq', 'qa.new', { type: 'endline' })).error === 'VAL');
+  const qm = await call('tm', 'qa.new', { type: 'final', date: '2026-12-10', factory: '117' });
+  check('a Quality Manager can send photos too (any factory), but not approve', qm.ok && (await call('tm', 'qa.approve', { id: qm.id })).error === 'PERM' && (await call('tm', 'qa.del', { id: qm.id })).ok, qm);
 
   // ---- upload in parts, read in the background (first pass + verify pass) ----
   const n1 = await call('tq', 'qa.new', { type: 'endline', date: '2026-12-10' }), id = n1.id;

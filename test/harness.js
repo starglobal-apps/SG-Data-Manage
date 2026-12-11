@@ -786,6 +786,8 @@ check('quality approve: two checkers 50-50 (check 50/50, pass 45/45, W/H 8/8), d
   qd.length === 2 && qd.every(r => r[7] === 5 && r[3] === L1) && qf.length === 1 && qf[0][9] === 50, [w45, qe, qd, qf]);
 var due45b = gasCall('qaDue_', { factory: '666' }, { factory: '666' }), dE2 = due45b.items.filter(x => x.module === 'endline' && x.date === QD && x.key === 'SL001')[0];
 check('quality due after approve: line 1 done (16 of 16 h in)', dE2 && dE2.isDone && dE2.done === 16, dE2);
+var qmu = call('admin', 'users.save', { name: 'QM Test', pin: '4466', role: 'Quality Manager', factory: '', depts: [], tabs: [] });
+check('a Quality Manager is added without lines (every line of the factory)', qmu.ok && call('admin', 'users.list').users.some(u => u.name === 'QM Test' && u.role === 'Quality Manager'), qmu);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
