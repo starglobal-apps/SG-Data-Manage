@@ -325,10 +325,11 @@ function unloadingAgg_() {
 // APP SUMMARY (+ the app's output not in the sheet yet); contractor loading shown apart (they report no stitching / endline)
 function mPms_(req, user) {
   // one copy for everybody (same list on every phone), rebuilt when data changes
-  var fac = str_(req.factory).replace(/^FAC/i, ''), key = 'mpms2:' + fac + ':' + dataVer_();
+  var fac = str_(req.factory).replace(/^FAC/i, ''), key = 'mpms3:' + fac + ':' + dataVer_();
   var hit = cacheGetBig_(key); if (hit) return hit;
   var all = pmsRows_(fac);
-  var res = { ok: true, rows: all.filter(function(r) { return !r.isShipped; }), names: all.map(function(r) { return r.srn; }), unloadError: '' };
+  // only SRNs whose order status is blank: not shipped, not cancelled, not on hold (user, 11 Dec 2026); search finds all
+  var res = { ok: true, rows: all.filter(function(r) { return !str_(r.status); }), names: all.map(function(r) { return r.srn; }), unloadError: '' };
   cachePutBig_(key, res, 300);
   return res;
 }
@@ -1297,7 +1298,7 @@ function mPmsIn_(req, user) {
   var fac = str_(req.factory).replace(/^FAC/i, '') || '666';
   var code = isManager_(user) ? staffCode_(req.code) : staffCode_(user.staff);
   var L = ledgerLite_(), Q = qualityAgg_(), im = {}; try { im = inchargeMap_(); } catch (e) {}
-  var shipped = function(srn) { var p = L.pms[srn]; return p && /^shipped$/i.test(str_(p.status)); };
+  var shipped = function(srn) { var p = L.pms[srn]; return p && !!str_(p.status); };   // shipped / cancel / hold: not open
   var info = function(srn) { var i = L.srnInfo[srn] || {}; return [i.buyer, i.item].filter(Boolean).join(' · '); };
   var lines = [];
   if (code && im[code]) {
@@ -1308,7 +1309,7 @@ function mPmsIn_(req, user) {
       lines.push({ dept: dept, supervisor: im[code].depts[dept], srns: srns });
     });
   }
-  var srns = pmsRows_(fac).filter(function(r) { return !r.isShipped; }).map(function(r) {
+  var srns = pmsRows_(fac).filter(function(r) { return !str_(r.status); }).map(function(r) {
     return { srn: r.srn, style: [r.buyer, r.style].filter(Boolean).join(' · '), loading: r.loading, output: r.stitched, endPass: r.endPass, finalPass: num_(Q.finSrn[r.srn]), packed: r.packed, order: r.order };
   });
   return { ok: true, code: code, name: code && im[code] ? im[code].name : '', lines: lines, srns: srns, incharges: isManager_(user) ? inchargeList_() : [] };

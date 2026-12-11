@@ -699,6 +699,19 @@ var b39 = call('sup', 'm.all', { factory: '666', date: TODAY });
 check('moved to another incharge (admin picks the new one): now that incharge\'s lines (L1), not the old ones', (b39.att.lines || []).map(x => x.dept).join() === L1 && b39.pmsIn.code === 'SG00393', [(b39.att.lines || []).map(x => x.dept), b39.pmsIn && b39.pmsIn.code]);
 var r39 = call('rec1', 'm.all', { factory: '666', date: TODAY });
 check('a recorder (no incharge): his ticked lines in the picker (L1, L2)', (r39.att.lines || []).map(x => x.dept).join() === [L1, L2].join(), (r39.att.lines || []).map(x => x.dept));
+// ========== 40. PMS: only SRNs with a blank order status (not shipped / cancelled / on hold) — DO mode (APP SUMMARY worked out from MASTER DATA) ==========
+if (DO_MODE) {
+  var mdI = APP.getSheetByName('MASTER DATA'), ord = function (srn, st) { var r = []; for (var i = 0; i < 27; i++) r.push(''); r[2] = srn; r[6] = 1000; r[12] = 'BAG'; r[19] = st; return JSON.stringify(r); };
+  // SRN0620A (in MASTER DATA loading, so it has an order row) put on hold; SRN0621A stays open
+  var hadI = false;
+  for (var ri = 3; ri <= mdI.getLastRow(); ri++) { var cv = mdI.getRange(ri, 9).getValue(); if (!cv) continue; var ra = JSON.parse(cv); if (ra[2] === 'SRN0620A') { ra[19] = 'Hold'; mdI.getRange(ri, 9).setValue(JSON.stringify(ra)); hadI = true; } }
+  if (!hadI) mdI.getRange(mdI.getLastRow() + 1, 9).setValue(ord('SRN0620A', 'Hold'));
+  cacheDelBig_('app_summary'); invalidateDaily_(CFG.TABS.HOURLY_LOG);
+  var pm40 = call('rec1', 'm.pms', { factory: '666' });
+  check('PMS: an SRN on hold is not listed, an open one is; search still finds it', pm40.ok && !pm40.rows.some(r => r.srn === 'SRN0620A') && pm40.rows.some(r => r.srn === 'SRN0621A') && pm40.names.indexOf('SRN0620A') >= 0, [pm40.rows.map(r => r.srn + ':' + r.status)]);
+  var pi40 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG00393' });
+  check('incharge PMS: the hold SRN left out of his lines and of the SRN list', pi40.ok && !pi40.srns.some(r => r.srn === 'SRN0620A') && pi40.lines.every(l => !l.srns.some(x => x.srn === 'SRN0620A')) && pi40.srns.some(r => r.srn === 'SRN0621A'), [pi40.srns.map(r => r.srn), pi40.lines]);
+}
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
