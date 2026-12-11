@@ -55,6 +55,8 @@ export class AppDO {
       if (p === 'shadow') return json(this.core.shadowReport());
       if (p === 'mode') return json(this.core.setMode(String(u.searchParams.get('m') || '')));
       if (p === 'flush') { await this.flushSoon(); return json(this.core.status()); }
+      if (p === 'export') return json({ ok: true, done: await this.core.exportApp() });   // app sheets -> app spreadsheet now
+      if (p === 'exportmode') { this.core.store.kvPut('cfg:export', u.searchParams.get('on') === '1' ? 'on' : 'off'); return json({ ok: true, export: this.core.store.kvGet('cfg:export') }); }
       if (p === 'compare') return json(await this.core.compareAll(u.searchParams.get('date') || '', u.searchParams.get('b') || ''));
       if (p === 'try') return json(this.core.tryAll(u.searchParams.get('user') || '', u.searchParams.get('factory') || '666', u.searchParams.get('date') || ''));
       if (p === 'prop' && request.method === 'POST') { const b = await request.json(); return json(this.core.setProp(b.name, b.value)); }
@@ -67,7 +69,7 @@ export class AppDO {
           if (PRE_SYNC[action]) await this.core.preSync(action);
           const text = this.core.runtime().handle(body);
           const ob = this.core.store.outCount();
-          if (ob.new || ob.retry || this.core.store.kvPrefix('export:').length) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
+          if (ob.new || ob.retry || (this.core.store.kvGet('cfg:export') === 'on' && this.core.store.kvPrefix('export:').length)) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
           return new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
         }
         if (this.busy && this.busyKind !== 'all') await this.busy;   // after a save: wait for it; the 5-min refresh: no wait

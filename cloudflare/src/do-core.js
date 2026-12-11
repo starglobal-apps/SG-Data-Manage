@@ -220,7 +220,9 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     const r = await ob.flush(40);
     const srcs = [...new Set(r.touched.map((t) => srcOf[t.ssId]).filter(Boolean))];
     let tail = []; try { if (srcs.length) tail = await tailSync(srcs, 300, true); } catch (e) { logs.push('tail ' + e.message); }
-    let ex = []; try { if (isWrite()) ex = await exportApp(); } catch (e) { logs.push('export ' + e.message); }
+    // the app spreadsheet copy is off (user, 11 Dec 2026: data goes only to the main sheets); what changed is still
+    // remembered, so /admin/export can fill the app spreadsheet in one go (going back to Apps Script)
+    let ex = []; try { if (isWrite() && store.kvGet('cfg:export') === 'on') ex = await exportApp(); } catch (e) { logs.push('export ' + e.message); }
     const res = { at: new Date().toISOString(), sent: r.sent, logs, tail, export: ex, left: store.outCount() };
     if (r.sent.length || ex.length) store.kvPut('flush:last', JSON.stringify(res));
     return res;
