@@ -134,6 +134,12 @@ check('check: a sheet not shared shows the Google error', ck2.sources.find((s) =
   await dobj.core.tailSync(['ATT'], 300, true);
   const kg2 = dobj.core.runtime().GG.services.Sheets.Spreadsheets.Values.get(ids.ATT, "' karigar att_666'!E1:E", {}).values.map((x) => x[0]);
   check('main sheet with our change still waiting: not read back; after it is sent: the typed row comes in', kg1.indexOf('HR-LINE') < 0 && kg2.indexOf('HR-LINE') >= 0, [kg1, kg2]);
+  // a Durable Object put to sleep: the totals it worked out are read back from SQLite, not built again
+  dobj.core.runtime().GAS.get('usersRows_')();
+  dobj.core.runtime().commit();
+  dobj.core.dropRuntime();
+  const c2 = dobj.core.runtime().GG.services.CacheService.getScriptCache();
+  check('after a restart the cached totals come back from SQLite', c2.get('users_rows#n') !== null, c2.get('users_rows#n'));
   await dobj.fetch(new Request('https://do/admin/mode?m=read'));
 }
 

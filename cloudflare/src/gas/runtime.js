@@ -9,7 +9,9 @@ import { createGoogle } from './google.js';
 import { createGas } from './bundle.js';
 import { createStore } from './store.js';
 
-const KEEP_CACHE = /^(rid:|tok:)/;          // cache entries that must survive a restart (a save applied only once)
+// cache entries kept in SQLite too: all of them. A Durable Object is put to sleep after a minute or two without calls;
+// without this the next screen built every total again from the raw sheets (~15 s). (rid: = a save applied only once)
+const KEEP_CACHE = /./;
 const MEM_BUDGET = 40 * 1024 * 1024;       // ~bytes of sheet JSON kept in memory (Durable Object: 128 MB in all)
 
 export function createRuntime({ sql, txn, sourceIds, appId, onCommit }) {
@@ -29,12 +31,13 @@ export function createRuntime({ sql, txn, sourceIds, appId, onCommit }) {
   const cache = {
     get(k) {
       const e = mem.get(k);
-      if (e) { if (e.t && e.t < Date.now()) { mem.delete(k); return null; } return e.v; }
-      if (KEEP_CACHE.test(k)) { const v = store.kvGet('c:' + k); if (v !== null) { mem.set(k, { v, t: 0 }); return v; } }
+      if (e) { if (e.gone) return null; if (e.t && e.t < Date.now()) { mem.delete(k); return null; } return e.v; }
+      if (KEEP_CACHE.test(k)) { const v = store.kvGet('c:' + k); if (v !== null) { mem.set(k, { v, t: Date.now() + 60000 }); return v; } }
       return null;
     },
     put(k, v, ttl) { mem.set(k, { v, t: ttl ? Date.now() + ttl * 1000 : 0 }); if (KEEP_CACHE.test(k)) pending.push(() => store.kvPut('c:' + k, v, ttl)); },
-    remove(k) { mem.delete(k); if (KEEP_CACHE.test(k)) pending.push(() => store.kvDel('c:' + k)); },
+    // removed: remembered as gone (the SQLite copy is deleted only when the call ends)
+    remove(k) { if (KEEP_CACHE.test(k)) { mem.set(k, { gone: true }); pending.push(() => store.kvDel('c:' + k)); } else mem.delete(k); },
   };
   let pending = [];
 

@@ -41,6 +41,7 @@ export class AppDO {
     if (this.core.store.kvGet('cfg:autosync') !== 'on') return;
     try {
       if (this.core.isWrite()) await this.flushSoon();   // changes that could not be sent yet (Google busy)
+      try { this.core.store.kvPurge(); } catch (e) {}   // cache entries past their time
       await this.refresh('all');
     } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
   }

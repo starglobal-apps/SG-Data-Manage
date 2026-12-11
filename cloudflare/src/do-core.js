@@ -137,13 +137,21 @@ export function createCore({ sql, txn, env, fetchImpl }) {
         const rows = all[i] || [];
         let changed = 0;
         txn(() => { changed = store.replaceRows(sid, x.name, rows, { maxRows: x.sp.rows, maxCols: x.sp.cols, sid: x.sp.sheetId, ord: x.sp.index }); });
-        if (changed) anyChange = true;
+        if (changed) {
+          anyChange = true;
+          // a source sheet changed: only that sheet is read again by the code (its caches stay, refreshed on their own
+          // time like in Apps Script) — dropping everything made the next screen build every cache again (~15 s)
+          if (rt && !isApp) { const sh = rt.GG.ssById(sid).getSheetByName(x.name); if (sh && sh._data) rt.GG.unload(sh); }
+        }
         done.push({ sheet: x.name, rows: rows.length, cols: x.sp.cols, changed });
         all[i] = null;
       });
     }
     if (isApp && m.locale) store.kvPut('cfg:app_locale', m.locale);   // DATEVALUE of the APP SUMMARY formulas follows it
-    if (anyChange) dropRuntime();   // the next call reads the new copy (and builds its caches again)
+    if (anyChange && isApp) {   // app sheets from Google (before the switch only): everything again, caches too (not request ids)
+      dropRuntime();
+      store.run("DELETE FROM kv WHERE k >= 'c:' AND k < 'c;' AND k NOT LIKE 'c:rid:%' AND k NOT LIKE 'c:tok:%'");
+    }
     store.kvPut('copy:' + src, JSON.stringify({ at: Date.now(), sheets: done }));
     return { src, title: m.title, sheets: done, changed: anyChange };
   }
@@ -158,8 +166,23 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     return out;
   }
   // every source + the app sheets again (only changed parts are written); one source failing does not stop the others
+  // write mode, every 5 min: small sheets whole (loading, orders, plan, bulletin: edited anywhere), the big ones only
+  // their last 300 rows (new rows), and one big one whole in turn (edits higher up; each about every 40 min)
+  const SMALL = ['LOADING', 'ALLORDER', 'PLAN', 'COST', 'STITCH117'], BIG = ['ATT', 'PACKING', 'ENDLINE', 'CUTTING'];
   async function refreshAll() {
     const t = Date.now(), out = [];
+    if (isWrite()) {
+      const turn = +(store.kvGet('sync:turn') || 0), whole = BIG[turn % BIG.length];
+      store.kvPut('sync:turn', String(turn + 1));
+      for (const k of SMALL.concat([whole])) {
+        if (!sourceIds()[k]) continue;
+        try { const r = await copy(k); out.push(k + (r.changed ? ' changed' : '')); } catch (e) { out.push(k + ' ERROR ' + String(e.message || e).slice(0, 120)); }
+      }
+      try { (await tailSync(BIG.filter((k) => k !== whole), 300, true)).forEach((x) => { if (/changed/.test(x)) out.push('tail ' + x); }); } catch (e) { out.push('tail ERROR ' + String(e.message || e).slice(0, 120)); }
+      const res = { at: new Date().toISOString(), ms: Date.now() - t, whole, done: out };
+      store.kvPut('sync:last', JSON.stringify(res));
+      return res;
+    }
     for (const k of Object.keys(SOURCE_SHEETS).concat(appId() ? ['APP'] : [])) {
       if (!sourceIds()[k] && k !== 'APP') continue;
       try { const r = await copy(k); out.push(k + (r.changed ? ' changed' : '')); } catch (e) { out.push(k + ' ERROR ' + String(e.message || e).slice(0, 120)); }
