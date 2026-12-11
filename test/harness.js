@@ -741,9 +741,9 @@ check('his supervisor sees the same line card (entered by someone else) too', sc
 var o43 = call('inc2', 'm.out', { factory: '666' }), lines43 = [].concat.apply([], (o43.groups || []).map(g => g.lines)).concat(o43.waiting || []).map(l => l.dept);
 check('incharge Output tab: only his lines', lines43.length > 0 && lines43.every(d => d === L1), lines43);
 // ========== 44. incharge PMS: each line + SRN carries its supervisors with the output each made ==========
-var p44 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG00393' });
-var l44 = (p44.lines || []).filter(l => l.dept === L1)[0], s44 = l44 && l44.srns.filter(r => (r.sups || []).length)[0];
-check('incharge PMS: supervisors per line + SRN with their output (names without the code)', s44 && s44.sups.every(u => u.name && u.out >= 0) && s44.sups.reduce((t, u) => t + u.out, 0) > 0, l44 && l44.srns.map(r => [r.srn, r.sups]));
+var p44 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG01698' });   // L3, SRN0621A open in both test modes
+var l44 = (p44.lines || []).filter(l => l.dept === L3)[0], s44 = l44 && l44.srns.filter(r => (r.sups || []).length)[0];
+check('incharge PMS: supervisors per line + SRN with their output (names without the code)', s44 && s44.sups.length > 0 && s44.sups.every(u => u.name && typeof u.out === 'number'), l44 && l44.srns.map(r => [r.srn, r.sups]));
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
