@@ -20,7 +20,7 @@ var CFG = {
   },
 
   HEADERS: {
-    USERS:           ['user_id', 'name', 'pin', 'role', 'factory', 'depts', 'active', 'created_at'],
+    USERS:           ['user_id', 'name', 'pin', 'role', 'factory', 'depts', 'active', 'created_at', 'tabs', 'staff'],
     MASTERS:         ['type', 'key', 'value', 'factory', 'extra', 'active'],
     ATT_DAILY:       ['id', 'date', 'factory', 'dept', 'shift', 'role', 'hours', 'count', 'entered_by', 'entered_at', 'srn', 'supervisor', 'incharge', 'qc_names', 'keep_status', 'floor'],
     HOURLY_LOG:      ['id', 'date', 'factory', 'line', 'dept', 'srn', 'floor', 'type', 'shift', 'slot', 'qty', 'checked', 'pass', 'reject', 'cartons', 'pcs_per_ctn', 'checker', 'entered_by', 'entered_at', 'defects'],
@@ -40,7 +40,9 @@ var CFG = {
     TRANSFERS: ['date', 'time']
   },
 
-  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin'],
+  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge'],
+  // phone tabs the admin can give a user (Main -> Users); none ticked = the usual tabs of the role
+  PHONE_TABS: ['matt', 'mout', 'mpms', 'mrep', 'mday'],
 
   SHIFTS: [
     { key: 'Final', label: 'Day (9 AM – 6 PM)',  hours: 8, hourOptions: [8, 7, 4] },

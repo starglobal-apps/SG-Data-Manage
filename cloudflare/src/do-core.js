@@ -13,7 +13,7 @@ export const SOURCE_SHEETS = {
   ATT: [' karigar att_666', 'OT att', '117', 'Data'],
   STITCH117: ['FAC117-Stitching Output'],
   PACKING: ['Finishing_Res'],
-  ENDLINE: ['Quality Endline data', 'Defect validation'],
+  ENDLINE: ['Quality Endline data', 'Defect validation', 'Quality Final data'],
   LOADING: ['loading_chalaan', 'Unloading_chalaan'],
   ALLORDER: ['All Orders'],
   PLAN: ['Making Plan Response for Production'],

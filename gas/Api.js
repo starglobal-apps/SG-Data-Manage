@@ -55,7 +55,7 @@ function doPost(e) {
 // Cloudflare switch (see doGet): CF_MASTER property set -> only these actions are answered here
 var CF_KEY_SHA_ = 'b9ace0197759c301689d4a0b84b8e5f697c41b89541934c156aa00d6b0ca0402';
 var CF_READ_ = { ping: 1, login: 1, me: 1, masters: 1, 'm.all': 1, 'm.att': 1, 'm.out': 1, 'm.pms': 1, 'm.pmsFind': 1, 'm.outDay': 1, 'm.reviewReport': 1,
-  'm.srnReport': 1, 'm.pdr': 1, 'm.sentRows': 1, 'att.get': 1, 'att.status': 1, 'att.prev': 1, 'att.today': 1, 'orders.active': 1, 'hourly.get': 1,
+  'm.srnReport': 1, 'm.pdr': 1, 'm.pmsIn': 1, 'm.sentRows': 1, 'att.get': 1, 'att.status': 1, 'att.prev': 1, 'att.today': 1, 'orders.active': 1, 'hourly.get': 1,
   'hourly.day': 1, 'hourly.rows': 1, 'hour.get': 1, 'factory.today': 1, 'line.today': 1, 'review.count': 1, 'review.list': 1, 'users.recorders': 1,
   'users.list': 1, 'staff.list': 1, 'pms.get': 1, 'report.check': 1, 'report.line': 1, 'report.packing': 1, 'report.srn': 1, 'report.endline': 1,
   'target.get': 1, 'defects.list': 1, 'manpower.get': 1, 'audit.recent': 1 };
@@ -115,6 +115,7 @@ function routes_() {
     'm.reviewReport': mReviewReport_,
     'm.srnReport':    mSrnReport_,
     'm.pdr':          mPdr_,
+    'm.pmsIn':        mPmsIn_,
     'm.sentRows':     mSentRows_,
     'm.outFix':       mOutFix_,
     'm.outRedo':      mOutRedo_,
@@ -260,8 +261,8 @@ function usersList_(req, user) {
   if (user.role !== 'Admin') return fail_('PERM', 'Sirf admin');
   return { ok: true, users: usersRows_().map(function(u) {
     return { user_id: str_(u.user_id), name: str_(u.name), pin: str_(u.pin), role: str_(u.role), factory: str_(u.factory),
-             depts: csv_(u.depts), active: isTrue_(u.active), created_at: str_(u.created_at) };
-  }), roles: CFG.USER_ROLES };
+             depts: csv_(u.depts), active: isTrue_(u.active), created_at: str_(u.created_at), tabs: csv_(u.tabs), staff: str_(u.staff) };
+  }), roles: CFG.USER_ROLES, tabs: CFG.PHONE_TABS, incharges: inchargeList_() };
 }
 
 // { user_id?, name, pin, role, factory, depts: [], active }  — user_id blank = new user
@@ -270,11 +271,15 @@ function usersSave_(req, user) {
   var id = str_(req.user_id), name = str_(req.name), pin = str_(req.pin), role = str_(req.role), factory = str_(req.factory);
   var depts = Array.isArray(req.depts) ? req.depts.map(str_).filter(String) : csv_(req.depts);
   var active = req.active === undefined ? true : isTrue_(req.active);
+  // phone tabs this user sees (none = the role's usual tabs) and, for an incharge, his name as the sheets write it
+  var tabs = (Array.isArray(req.tabs) ? req.tabs.map(str_) : csv_(req.tabs)).filter(function(t) { return CFG.PHONE_TABS.indexOf(t) >= 0; });
+  var staff = str_(req.staff), incharge = /Incharge$/.test(role);
+  if (role === 'Stitching Incharge' && !staffCode_(staff)) return fail_('VAL', 'Select the incharge name (with code, e.g. SG01698-Sachin Kumar)');
   if (!name) return fail_('VAL', 'Naam likho');
   if (!/^\d{4,8}$/.test(pin)) return fail_('VAL', 'PIN 4 se 8 digit ka number ho');
   if (CFG.USER_ROLES.indexOf(role) < 0) return fail_('VAL', 'Role galat');
   if (factory && CFG.FACTORIES.indexOf(factory) < 0) return fail_('VAL', 'Factory galat');
-  if (role !== 'Admin' && role !== 'Manager' && !depts.length) return fail_('VAL', 'Kam se kam ek line / floor chuno');
+  if (role !== 'Admin' && role !== 'Manager' && !incharge && !depts.length) return fail_('VAL', 'Kam se kam ek line / floor chuno');
 
   var rows = readTab_(CFG.TABS.USERS);
   var dup = rows.filter(function(u) { return str_(u.pin) === pin && str_(u.user_id) !== id; })[0];
@@ -282,7 +287,8 @@ function usersSave_(req, user) {
   if (id === user.user_id && (role !== 'Admin' || !active)) return fail_('VAL', 'Apna hi admin access nahi hata sakte');
 
   var sh = tab_(CFG.TABS.USERS, true), head = CFG.HEADERS.USERS;
-  var vals = { name: name, pin: pin, role: role, factory: factory, depts: depts.join(','), active: active ? 'TRUE' : 'FALSE' };
+  var vals = { name: name, pin: pin, role: role, factory: factory, depts: depts.join(','), active: active ? 'TRUE' : 'FALSE', tabs: tabs.join(','), staff: staff };
+  if (sh.getLastColumn() < head.length) ensureHeaders_(CFG.TABS.USERS);   // tabs / staff columns added after the sheet was made
   withLock_(function() {
     if (id) {
       var hit = rows.filter(function(u) { return str_(u.user_id) === id; })[0];
@@ -294,7 +300,7 @@ function usersSave_(req, user) {
     }
   });
   invalidateUsers_();
-  audit_(user, 'users.save', id, { name: name, role: role, factory: factory, depts: depts.length, active: active });
+  audit_(user, 'users.save', id, { name: name, role: role, factory: factory, depts: depts.length, active: active, tabs: tabs.join(','), staff: staff });
   return { ok: true, user_id: id };
 }
 
@@ -305,7 +311,9 @@ function publicUser_(u) {
     name: str_(u.name),
     role: str_(u.role),
     factory: str_(u.factory),     // '' = all factories
-    depts: csv_(u.depts)          // [] = all depts
+    depts: csv_(u.depts),         // [] = all depts
+    tabs: csv_(u.tabs),           // phone tabs ([] = the role's usual ones)
+    staff: str_(u.staff)          // incharge: his name as the sheets write it (code first, e.g. SG01698-Sachin Kumar)
   };
 }
 

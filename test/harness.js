@@ -655,6 +655,32 @@ check('switched: a save is refused (MOVED), reading still works', !sv37.ok && sv
 PropertiesService.getScriptProperties().deleteProperty('CF_MASTER'); CF_MASTER_MEM_ = null;
 var sv37b = call('rec1', 'att.save', { phone: true, rid: 'cf37b', date: TODAY, factory: '666', dept: L2, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 3 }] });
 check('switched back: saving works again', sv37b.ok, sv37b);
+// ========== 38. incharges: Stitching Incharge user (tabs, name), his lines + SRNs with endline / final pass; report codes ==========
+var D38 = TODAY;
+call('rec1', 'att.save', { phone: true, rid: 'i38', date: D38, factory: '666', dept: L3, shift: 'Final', srn: 'SRN0621A', floor: 'First', supervisor: 'SG02483-Jeetu', incharge: 'SG01698-Sachin Kumar S/O Raja Ram', rows: [{ role: 'Operator', hours: 8, count: 9 }] });
+seed(SOURCE_IDS.ENDLINE, 'Quality Final data', [['h'], ['h'],
+  ['t', 'FAC666', TODAY.split('-').reverse().join('-'), 'SRN0621A', 'BAG', 'Pappu-Line 3-SL003', 'FAC666-Quality First', 'X', 8, 50, 40, 10],
+  ['t', 'FAC666', TODAY.split('-').reverse().join('-'), 'SRN0621A', 'BAG', 'FAC666-Line 1-SL001', 'FAC666-Quality First', 'X', 8, 9, 7, 2]]);
+cacheDelBig_('incharge_map'); cacheDelBig_('quality_agg');
+var lst38 = call('admin', 'users.list', {});
+var inc38 = (lst38.incharges || []).filter(x => x.code === 'SG01698')[0];
+check('users.list: incharges from the attendance (code + name without S/O), roles and tabs offered', inc38 && inc38.name === 'SG01698-Sachin Kumar' && lst38.roles.indexOf('Stitching Incharge') >= 0 && lst38.tabs.indexOf('mday') >= 0, [inc38, lst38.roles, lst38.tabs]);
+var bad38 = call('admin', 'users.save', { name: 'Sachin', pin: '7788', role: 'Stitching Incharge', factory: '666', depts: [], tabs: ['mpms'], staff: '' });
+check('Stitching Incharge without his name: refused', !bad38.ok, bad38);
+var sv38 = call('admin', 'users.save', { name: 'Sachin', pin: '7788', role: 'Stitching Incharge', factory: '666', depts: [], tabs: ['mpms', 'mday', 'bogus'], staff: 'SG01698-Sachin Kumar' });
+var lg38 = post({ action: 'login', pin: '7788', lang: 'en' });
+check('incharge saved without lines; login gives his tabs (unknown ones dropped) and name', sv38.ok && lg38.ok && lg38.user.role === 'Stitching Incharge' && lg38.user.tabs.join() === 'mpms,mday' && lg38.user.staff === 'SG01698-Sachin Kumar', [sv38, lg38.user]);
+TOK.inc = lg38.token;
+var all38 = call('inc', 'm.all', { factory: '666', date: TODAY });
+var pi = all38.pmsIn || {}, l38 = (pi.lines || []).filter(x => x.dept === L3)[0], s38 = l38 && l38.srns.filter(x => x.srn === 'SRN0621A')[0];
+check('m.all of the incharge: his line (from the attendance incharge) with the SRN: loading, output, final pass matched by line code (Pappu-Line 3-SL003 = Line 3-SL003)', pi.ok && pi.code === 'SG01698' && l38 && s38 && s38.loading === 500 && s38.finalPass === 40 && l38.supervisor === 'SG02483-Jeetu', [pi.code, pi.lines, s38]);
+var ps38 = (pi.srns || []).filter(x => x.srn === 'SRN0621A')[0];
+check('...and every unshipped SRN with final pass (packing incharge view): 40 + 7', ps38 && ps38.finalPass === 47 && ps38.loading === 500, ps38);
+var adm38 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG01698' });
+check('admin: m.pmsIn of any incharge + the incharge list; a recorder gets only his own (none)', adm38.ok && adm38.lines.length === pi.lines.length && adm38.incharges.length >= 1 && call('rec1', 'm.pmsIn', { factory: '666', code: 'SG01698' }).lines.length === 0, [adm38.lines.length, adm38.incharges]);
+var pdr38 = call('admin', 'm.pdr', { factory: '666', date: D31 });
+var any38 = []; (pdr38.masters || []).forEach(m => m.lines.forEach(l => any38.push(l)));
+check('m.pdr lines carry the incharge code field (mcode)', pdr38.ok && any38.length > 0 && any38.every(l => 'mcode' in l), any38.slice(0, 2));
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

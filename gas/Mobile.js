@@ -256,7 +256,8 @@ function mAllBuild_(factory, date, user) {
              att: safe(function() { return mAtt_({ date: date, factory: factory }, user); }),
              out: safe(function() { return mOut_({ factory: factory }, user); }),
              pms: safe(function() { return mPms_({ factory: factory }, user); }),
-             rev: isAdmin_(user) ? safe(function() { return mReview_({ factory: factory }, user); }) : null };
+             rev: isAdmin_(user) ? safe(function() { return mReview_({ factory: factory }, user); }) : null,
+             pmsIn: /Incharge$/.test(str_(user.role)) ? safe(function() { return mPmsIn_({ factory: factory }, user); }) : null };
   } finally { LEDGER_MEMO_ON_ = false; LEDGER_MEMO_ = null; LITE_MEMO_ = null; }
 }
 
@@ -984,6 +985,7 @@ function mPdr_(req, user) {
     var k = dept + '|' + srn, o = by[k] = by[k] || { dept: dept, srn: srn, master: '', supervisor: '', mp: 0, mpOt: 0, hours: 0, hoursOt: 0, manhours: 0, out: 0, sheetPlan: 0, pending: false, days: {}, otDays: {} };
     o.days[x.day] = 1; if (x.ot) o.otDays[x.day] = 1;
     if (!o.master && x.master) o.master = nm(x.master);
+    if (!o.mcode && x.master) o.mcode = staffCode_(x.master);
     if (!o.supervisor && x.sup) o.supervisor = nm(x.sup);
     if (x.ot) { o.mpOt += x.mp; o.hoursOt = Math.max(o.hoursOt, x.hours); } else { o.mp += x.mp; o.hours = Math.max(o.hours, x.hours); }
     o.out += x.out; o.sheetPlan += x.plan; o.manhours += x.mp * x.hours; if (x.pending) o.pending = true;
@@ -1033,7 +1035,7 @@ function mPdr_(req, user) {
     var line = { dept: o.dept, srn: o.srn, supervisor: o.supervisor, planMp: pmN ? Math.round(pmSum / pmN) : '', planOut: planOut || '', mp: Math.round(o.mp / nd), mpOt: Math.round(o.mpOt / nOt), hours: o.hours, hoursOt: o.hoursOt, days: days.length,
                  out: o.out, variance: planOut ? o.out - planOut : '', ach: planOut ? Math.round(o.out * 1000 / planOut) / 10 : '', pending: o.pending,
                  planFrom: dp ? dp.from : '', lc: dp ? dp.lc : '', sam: dp ? dp.sam : '', manhours: Math.round(o.manhours * 10) / 10,
-                 ovPlan: ov.plan || '', ovOut: ov.out, ovVar: ov.plan ? ov.out - ov.plan : '', ovDays: ov.days, ovFrom: ov.from };
+                 ovPlan: ov.plan || '', ovOut: ov.out, ovVar: ov.plan ? ov.out - ov.plan : '', ovDays: ov.days, ovFrom: ov.from, mcode: o.mcode || '' };
     var mk = o.master || '—', m = masters[mk.toLowerCase()] = masters[mk.toLowerCase()] || { master: mk, lines: [] };
     m.lines.push(line);
   });
@@ -1240,4 +1242,71 @@ function mOutRedo_(req, user) {
     clearAllCaches_();
     return { ok: true, deleted: got.length, reopened: reopened };
   });
+}
+
+// ---------- incharges (user, 11 Dec 2026): Stitching Incharge / Packing Incharge logins ----------
+// An incharge is known by the code at the start of his name as the sheets write it ("SG01698-Sachin Kumar", sometimes
+// "SG01698-Sachin Kumar S/O Raja Ram"): the main stitching sheet's MASTER NAME column, the app's attendance incharge.
+function staffCode_(name) { var m = str_(name).match(/^([A-Z]{1,4}\d{3,})/i); return m ? m[1].toUpperCase() : ''; }
+function lineKey_(dept) { var m = str_(dept).match(/\b(SL\d+)\b/i); return m ? m[1].toUpperCase() : str_(dept).toLowerCase(); }   // "Pappu-Line 5-SL025" = "FAC666-Line 5-SL025"
+// incharges seen lately: { code: { code, name, depts: { dept: supervisor } } } (main stitching sheets 60 days + app attendance 14 days)
+function inchargeMap_() {
+  var hit = cacheGetBig_('incharge_map'); if (hit) return hit;
+  var out = {}, from60 = fmtDate_(new Date(new Date().getTime() - 60 * 86400000)), from14 = fmtDate_(new Date(new Date().getTime() - 14 * 86400000));
+  var put = function(name, dept, sup, d) {
+    var c = staffCode_(name); if (!c || !str_(dept)) return;
+    var o = out[c] = out[c] || { code: c, name: '', depts: {}, last: {} };
+    var nm = str_(name).replace(/\s+S\/O\b.*$/i, '').trim(); if (!o.name || nm.length < o.name.length) o.name = nm;
+    if (!o.last[dept] || o.last[dept] <= d) { o.last[dept] = d; o.depts[dept] = str_(sup) || o.depts[dept] || ''; }
+  };
+  ['STITCH_666', 'STITCH_117'].forEach(function(tk) {
+    var T = CFG.FINAL_TARGETS[tk], col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
+    var v = []; try { v = Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A" + T.minRow + ':AB', { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []; } catch (e) {}
+    v.forEach(function(r) { var d = dateKey_(r[col.date]); if (d === '9999-12-31' || d < from60) return; put(r[col.master], r[col.dept], r[col.supervisor], d); });
+  });
+  readDaily_(CFG.TABS.ATT_DAILY).forEach(function(r) { if (str_(r.date) >= from14 && str_(r.shift) === 'Final') put(r.incharge, r.dept, r.supervisor, str_(r.date)); });
+  Object.keys(out).forEach(function(c) { delete out[c].last; });
+  cachePutBig_('incharge_map', out, 600);
+  return out;
+}
+function inchargeList_() {
+  var m = {}; try { m = inchargeMap_(); } catch (e) {}
+  return Object.keys(m).map(function(c) { return { code: c, name: m[c].name, lines: Object.keys(m[c].depts).length }; }).sort(function(a, b) { return a.name.localeCompare(b.name); });
+}
+// endline + final check pass from the Quality Management System: per line + SRN and per SRN (whole history)
+function qualityAgg_() {
+  var hit = cacheGetBig_('quality_agg'); if (hit) return hit;
+  var out = { end: {}, endSrn: {}, fin: {}, finSrn: {} };
+  [['Quality Endline data', 'end', 'endSrn'], ['Quality Final data', 'fin', 'finSrn']].forEach(function(x) {
+    var v = []; try { v = Sheets.Spreadsheets.Values.get(srcId_('ENDLINE'), "'" + x[0] + "'!A3:L", { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []; } catch (e) {}
+    v.forEach(function(r) {   // [time, factory, date, SRN, style, line code, floor, checker, hours, checked, pass, fail]
+      var srn = str_(r[3]).toUpperCase(), pass = num_(r[10]); if (!/^SRN/.test(srn) || !pass) return;
+      addTo_(out[x[1]], lineKey_(r[5]) + '|' + srn, pass); addTo_(out[x[2]], srn, pass);
+    });
+  });
+  cachePutBig_('quality_agg', out, 600);
+  return out;
+}
+// { factory, code? } -> PMS for an incharge. Stitching Incharge: his lines (code from his user), each with its unshipped
+// SRNs: loading, output, endline pass, final check pass. Every user: every unshipped SRN with final check pass too
+// (Packing Incharge: SRN-wise). Admin / manager may look at any incharge (code), and get the list of incharges.
+function mPmsIn_(req, user) {
+  var fac = str_(req.factory).replace(/^FAC/i, '') || '666';
+  var code = isManager_(user) ? staffCode_(req.code) : staffCode_(user.staff);
+  var L = ledgerLite_(), Q = qualityAgg_(), im = {}; try { im = inchargeMap_(); } catch (e) {}
+  var shipped = function(srn) { var p = L.pms[srn]; return p && /^shipped$/i.test(str_(p.status)); };
+  var info = function(srn) { var i = L.srnInfo[srn] || {}; return [i.buyer, i.item].filter(Boolean).join(' · '); };
+  var lines = [];
+  if (code && im[code]) {
+    Object.keys(im[code].depts).sort().forEach(function(dept) {
+      if (fac && dept.indexOf('FAC' + fac) !== 0 && /^FAC\d+/.test(dept)) return;
+      var srns = Object.keys((L.deptSrns || {})[dept] || {}).filter(function(s) { return !shipped(s) && num_(L.loaded[k2_(dept, s)]) > 0; }).sort().reverse()
+        .map(function(s) { var k = lineKey_(dept) + '|' + s; return { srn: s, style: info(s), loading: num_(L.loaded[k2_(dept, s)]), output: num_(L.stitched[k2_(dept, s)]), endPass: num_(Q.end[k]), finalPass: num_(Q.fin[k]) }; });
+      lines.push({ dept: dept, supervisor: im[code].depts[dept], srns: srns });
+    });
+  }
+  var srns = pmsRows_(fac).filter(function(r) { return !r.isShipped; }).map(function(r) {
+    return { srn: r.srn, style: [r.buyer, r.style].filter(Boolean).join(' · '), loading: r.loading, output: r.stitched, endPass: r.endPass, finalPass: num_(Q.finSrn[r.srn]), packed: r.packed, order: r.order };
+  });
+  return { ok: true, code: code, name: code && im[code] ? im[code].name : '', lines: lines, srns: srns, incharges: isManager_(user) ? inchargeList_() : [] };
 }

@@ -15,7 +15,7 @@ const CACHED_ACTION = 'm.all';
 const ADMIN_KEY_SHA = 'd7eb78c86a5dde00a038b7ddfa742cdfc95f1c626d1ee542614b88c1bea6f88e';
 // Calls that only read. Any other call may change data, so it bumps the global data version.
 const READ_ACTIONS = new Set([
-  'ping', 'login', 'me', 'masters', 'm.all', 'm.att', 'm.out', 'm.pms', 'm.pmsFind', 'm.outDay', 'm.reviewReport', 'm.srnReport', 'm.pdr', 'm.sentRows', 'm.warm',
+  'ping', 'login', 'me', 'masters', 'm.all', 'm.att', 'm.out', 'm.pms', 'm.pmsFind', 'm.outDay', 'm.reviewReport', 'm.srnReport', 'm.pdr', 'm.pmsIn', 'm.sentRows', 'm.warm',
   'att.get', 'att.status', 'att.prev', 'att.today', 'orders.active', 'hourly.get', 'hourly.day', 'hourly.rows', 'hour.get',
   'factory.today', 'line.today', 'review.count', 'review.list', 'users.recorders', 'users.list', 'staff.list', 'pms.get',
   'report.check', 'report.line', 'report.packing', 'report.srn', 'report.endline', 'target.get', 'defects.list',

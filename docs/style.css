@@ -862,3 +862,18 @@ body.phone .pl-pop tfoot td { font-weight: 800; border-top: 1.5px solid var(--li
 .fx-edit { display: flex; gap: 6px; align-items: center; } .fx-edit input { width: 90px; font-size: 18px; font-weight: 700; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: right; } .fx-edit .btn { margin: 0; }
 .fx-why { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
 body.phone .pl-kv em.pl-ot { display: block; font-style: normal; font-size: 11.5px; font-weight: 700; color: #b45309; margin-top: 1px; white-space: nowrap; }
+
+/* Yesterday tab: Daily Stitching Output Report (mday.js) */
+.dr-card { background: #fff; border: 2px solid #1f2937; border-radius: 4px; margin: 0 0 4px; overflow: hidden; }
+.dr-top { text-align: center; padding: 10px 8px 8px; border-bottom: 2px solid #1f2937; }
+.dr-co { font-size: 12px; font-weight: 800; letter-spacing: .3em; color: #111827; }
+.dr-ti { font-size: 17px; font-weight: 800; letter-spacing: .04em; color: #111827; margin-top: 2px; }
+.dr-info { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 10px; font-size: 12.5px; border-bottom: 2px solid #1f2937; }
+.dr-info small { color: #4b5563; font-size: 12px; } .dr-info span:last-child { margin-left: auto; }
+.dr-tw { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.dr-t { border-collapse: collapse; min-width: 760px; width: 100%; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.dr-t th { background: #dbe2ec; font-weight: 800; padding: 6px 5px; border: 1px solid #b6c0ce; text-align: center; }
+.dr-t td { padding: 6px 5px; border: 1px solid #d1d8e2; text-align: center; }
+.dr-t th.s, .dr-t td.s { text-align: left; }
+.dr-t td.bad { color: #c81e1e; font-weight: 800; }
+.dr-t tr.dr-tot td { background: #eef1f6; font-weight: 800; }
