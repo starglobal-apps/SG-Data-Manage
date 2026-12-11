@@ -18,7 +18,7 @@ export const SOURCE_SHEETS = {
   ALLORDER: ['All Orders'],
   PLAN: ['Making Plan Response for Production'],
   CUTTING: ['cutting data_R'],
-  COST: ['Making Bulletin Data'],
+  COST: ['Making Bulletin Data', 'Packing Bulletin Data'],
 };
 // the gas code reads the bulletin with dates as serial numbers (Target.js); everything else with dates as text
 const DATES_AS = { COST: 'SERIAL_NUMBER' };

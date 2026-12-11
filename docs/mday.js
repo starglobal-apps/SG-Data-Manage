@@ -5,7 +5,9 @@
 (function () {
   'use strict';
   var S = window.SG, $ = S.$, esc = S.esc, state = S.state, icon = S.icon;
-  var D = { date: '', r: null, busy: false, err: '' };
+  var D = { date: '', r: null, busy: false, err: '', kind: '' };
+  // stitching report (m.pdr) or packing report (m.packDay, Packing Incharge); admin / manager can switch
+  function kind() { var u = state.user || {}; if (u.role === 'Packing Incharge') return 'pack'; if (u.role === 'Admin' || u.role === 'Manager') return D.kind || 'stitch'; return 'stitch'; }
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function yesterday() { var d = new Date(); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function dmy(s) { var p = String(s).split('-'); return p.length === 3 ? +p[2] + '-' + MON[+p[1] - 1] + '-' + p[0] : s; }
@@ -39,10 +41,49 @@
       '<tbody>' + rows + '<tr class="dr-tot"><td class="s" colspan="3">TOTAL</td><td>' + n(t.plan) + '</td><td>' + n(t.out) + '</td><td class="' + (tv < 0 ? 'bad' : '') + '">' + n(tv) + '</td><td>' + pct(t.out, t.plan) + '</td>' +
       '<td>' + n(t.ovPlan) + '</td><td>' + n(t.ovOut) + '</td><td class="' + (tov < 0 ? 'bad' : '') + '">' + n(tov) + '</td><td>' + pct(t.ovOut, t.ovPlan) + '</td></tr></tbody></table></div></div>';
   }
+  // packing: one row per SRN packed that date — plan from the packing bulletin (3600 × man-hours ÷ bulletin time), packed
+  function packTotals(rows) { return rows.reduce(function (a, x) { a.plan += +x.plan || 0; a.packed += +x.packed || 0; a.ovPlan += +x.ovPlan || 0; a.ovPacked += +x.ovPacked || 0; return a; }, { plan: 0, packed: 0, ovPlan: 0, ovPacked: 0 }); }
+  function packTable(r) {
+    var t = packTotals(r.rows), cl = function (v) { return v < 0 ? 'bad' : ''; };
+    var rows = r.rows.map(function (x) {
+      var v = (+x.packed || 0) - (+x.plan || 0), ov = (+x.ovPacked || 0) - (+x.ovPlan || 0);
+      return '<tr><td class="s">' + esc(x.floors) + '</td><td class="s">' + esc(x.srn) + (x.noSam ? ' <small style="color:#b45309">no packing bulletin</small>' : '') + '</td><td class="s">' + esc(x.item || '') + '</td>' +
+        '<td>' + n(x.plan) + '</td><td>' + n(x.packed) + '</td><td class="' + cl(v) + '">' + (x.plan !== '' ? n(v) : '–') + '</td><td>' + pct(x.packed, x.plan) + '</td>' +
+        '<td>' + n(x.ovPlan) + '</td><td>' + n(x.ovPacked) + '</td><td class="' + cl(ov) + '">' + (x.ovPlan !== '' ? n(ov) : '–') + '</td><td>' + pct(x.ovPacked, x.ovPlan) + '</td></tr>';
+    }).join('');
+    return '<div class="dr-card"><div class="dr-top"><div class="dr-co">STAR GLOBAL</div><div class="dr-ti">DAILY PACKING OUTPUT REPORT</div></div>' +
+      '<div class="dr-info"><span><small>Department:</small> <b>Packing</b></span><span><small>Date:</small> <b>' + esc(dmy(D.date)) + '</b></span></div>' +
+      '<div class="dr-tw"><table class="dr-t"><thead><tr><th colspan="3"></th><th colspan="4">Day · ' + esc(dmy(D.date)) + '</th><th colspan="4">Total till ' + esc(dmy(D.date)) + '</th></tr>' +
+      '<tr><th class="s">Floor</th><th class="s">SRN</th><th class="s">Style</th><th>Plan Output</th><th>Packed</th><th>Variance</th><th>% Achieve</th><th>Total Plan</th><th>Total Packed</th><th>Variance</th><th>% Achieve</th></tr></thead>' +
+      '<tbody>' + rows + '<tr class="dr-tot"><td class="s" colspan="3">TOTAL</td><td>' + n(t.plan) + '</td><td>' + n(t.packed) + '</td><td class="' + cl(t.packed - t.plan) + '">' + n(t.packed - t.plan) + '</td><td>' + pct(t.packed, t.plan) + '</td>' +
+      '<td>' + n(t.ovPlan) + '</td><td>' + n(t.ovPacked) + '</td><td class="' + cl(t.ovPacked - t.ovPlan) + '">' + n(t.ovPacked - t.ovPlan) + '</td><td>' + pct(t.ovPacked, t.ovPlan) + '</td></tr></tbody></table></div></div>' +
+      '<p class="hint" style="margin:6px 0">Plan = 3600 × man-hours of the bulletin roles ÷ packing bulletin time (as the Packing Output Report).</p>';
+  }
+  function packImage(r) {
+    var t = packTotals(r.rows), red = function (v) { return v < 0 ? '#c81e1e' : ''; };
+    var rows = r.rows.map(function (x) {
+      var v = (+x.packed || 0) - (+x.plan || 0), ov = (+x.ovPacked || 0) - (+x.ovPlan || 0);
+      return { colors: { 5: red(v), 9: red(ov) }, cells: [x.floors, x.srn, x.item || '', n(x.plan), n(x.packed), x.plan !== '' ? n(v) : '–', pct(x.packed, x.plan), n(x.ovPlan), n(x.ovPacked), x.ovPlan !== '' ? n(ov) : '–', pct(x.ovPacked, x.ovPlan)] };
+    });
+    rows.push({ fill: '#e5e7eb', bold: true, colors: { 5: red(t.packed - t.plan), 9: red(t.ovPacked - t.ovPlan) }, cells: ['TOTAL', '', '', n(t.plan), n(t.packed), n(t.packed - t.plan), pct(t.packed, t.plan), n(t.ovPlan), n(t.ovPacked), n(t.ovPacked - t.ovPlan), pct(t.ovPacked, t.ovPlan)] });
+    return S.tableImage({
+      title: 'DAILY PACKING OUTPUT REPORT', sub: 'STAR GLOBAL', info: [['Department', 'Packing'], ['Date', dmy(D.date)]],
+      groups: [{ t: '', n: 3 }, { t: 'Day · ' + dmy(D.date), n: 4 }, { t: 'Total till ' + dmy(D.date), n: 4 }],
+      cols: [{ t: 'Floor', w: 150, align: 'left' }, { t: 'SRN', w: 104, align: 'left' }, { t: 'Style', w: 200, align: 'left' }, { t: 'Plan Output', w: 84 }, { t: 'Packed', w: 84 }, { t: 'Variance', w: 80 }, { t: '% Achieve', w: 76 },
+             { t: 'Total Plan', w: 90 }, { t: 'Total Packed', w: 90 }, { t: 'Variance', w: 84 }, { t: '% Achieve', w: 76 }],
+      rows: rows,
+    });
+  }
   function render() {
-    var html = '<div class="card pa-top"><div class="field"><label>Date</label><input type="date" id="md-date" value="' + esc(D.date) + '" max="' + S.todayStr() + '"></div></div>';
+    var u = state.user || {}, canSwitch = u.role === 'Admin' || u.role === 'Manager';
+    var html = (canSwitch ? '<div class="seg mo-seg"><button data-mdk="stitch" class="' + (kind() === 'stitch' ? 'on' : '') + '">Stitching</button><button data-mdk="pack" class="' + (kind() === 'pack' ? 'on' : '') + '">Packing</button></div>' : '') +
+      '<div class="card pa-top"><div class="field"><label>Date</label><input type="date" id="md-date" value="' + esc(D.date) + '" max="' + S.todayStr() + '"></div></div>';
     if (D.busy) html += '<div class="empty">Loading report…</div>';
     else if (D.err) html += '<div class="empty">' + esc(D.err) + '<br><button class="btn primary" data-mdre="1" style="margin-top:10px">Try again</button></div>';
+    else if (D.r && D.r.kind === 'pack') {
+      if (!D.r.rows.length) html += '<div class="empty">No packing on ' + esc(dmy(D.date)) + '</div>';
+      else html += packTable(D.r) + '<button class="btn wa" data-mdwp="1" style="display:flex;align-items:center;justify-content:center;gap:8px;margin:6px 0 16px">' + icon('wa') + ' Share image</button>';
+    }
     else if (D.r) {
       var gs = groups(D.r);
       if (!gs.length) html += '<div class="empty">No stitching output on ' + esc(dmy(D.date)) + (state.user && state.user.staff ? ' for your lines' : '') + '</div>';
@@ -52,9 +93,9 @@
   }
   function load() {
     D.busy = true; D.err = ''; render();
-    var d = D.date;
-    S.api('m.pdr', { factory: state.factory, date: d }, { quiet: true })
-      .then(function (r) { if (d !== D.date) return; D.r = r; D.busy = false; render(); })
+    var d = D.date, k = kind();
+    S.api(k === 'pack' ? 'm.packDay' : 'm.pdr', { factory: state.factory, date: d }, { quiet: true })
+      .then(function (r) { if (d !== D.date || k !== kind()) return; r.kind = k; D.r = r; D.busy = false; render(); })
       .catch(function (e) { if (d !== D.date) return; D.busy = false; D.err = e.message; render(); });
   }
   // WhatsApp: the same report as an image
@@ -74,10 +115,12 @@
       rows: rows,
     });
   }
-  S.tabs.mday = function () { if (!D.date) D.date = yesterday(); if (!D.r || D.r.factory !== String(state.factory).replace(/^FAC/i, '')) load(); else render(); };
+  S.tabs.mday = function () { if (!D.date) D.date = yesterday(); if (!D.r || D.r.kind !== kind() || D.r.factory !== String(state.factory).replace(/^FAC/i, '')) load(); else render(); };
   $('#tab-mday').addEventListener('change', function (e) { if (e.target.id === 'md-date') { var v = e.target.value; if (v && v <= S.todayStr()) { D.date = v; load(); } else e.target.value = D.date; } });
   $('#tab-mday').addEventListener('click', function (e) {
     if (e.target.closest('[data-mdre]')) { load(); return; }
+    var kb = e.target.closest('[data-mdk]'); if (kb) { D.kind = kb.dataset.mdk; D.r = null; load(); return; }
+    if (e.target.closest('[data-mdwp]') && D.r && D.r.kind === 'pack') { S.shareImage('Daily Packing Output Report', packImage(D.r), 'DailyPacking_FAC' + D.r.factory + '_' + D.date + '.png'); return; }
     var b = e.target.closest('[data-mdwa]'); if (!b || !D.r) return;
     var g = groups(D.r)[+b.dataset.mdwa]; if (g) S.shareImage('Daily Stitching Output Report', image(g), 'DailyStitching_' + g.name.replace(/[^A-Za-z0-9]+/g, '') + '_' + D.date + '.png');
   });

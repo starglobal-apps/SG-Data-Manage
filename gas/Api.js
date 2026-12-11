@@ -55,7 +55,7 @@ function doPost(e) {
 // Cloudflare switch (see doGet): CF_MASTER property set -> only these actions are answered here
 var CF_KEY_SHA_ = 'b9ace0197759c301689d4a0b84b8e5f697c41b89541934c156aa00d6b0ca0402';
 var CF_READ_ = { ping: 1, login: 1, me: 1, masters: 1, 'm.all': 1, 'm.att': 1, 'm.out': 1, 'm.pms': 1, 'm.pmsFind': 1, 'm.outDay': 1, 'm.reviewReport': 1,
-  'm.srnReport': 1, 'm.pdr': 1, 'm.pmsIn': 1, 'm.sentRows': 1, 'att.get': 1, 'att.status': 1, 'att.prev': 1, 'att.today': 1, 'orders.active': 1, 'hourly.get': 1,
+  'm.srnReport': 1, 'm.pdr': 1, 'm.pmsIn': 1, 'm.packDay': 1, 'm.sentRows': 1, 'att.get': 1, 'att.status': 1, 'att.prev': 1, 'att.today': 1, 'orders.active': 1, 'hourly.get': 1,
   'hourly.day': 1, 'hourly.rows': 1, 'hour.get': 1, 'factory.today': 1, 'line.today': 1, 'review.count': 1, 'review.list': 1, 'users.recorders': 1,
   'users.list': 1, 'staff.list': 1, 'pms.get': 1, 'report.check': 1, 'report.line': 1, 'report.packing': 1, 'report.srn': 1, 'report.endline': 1,
   'target.get': 1, 'defects.list': 1, 'manpower.get': 1, 'audit.recent': 1 };
@@ -116,6 +116,7 @@ function routes_() {
     'm.srnReport':    mSrnReport_,
     'm.pdr':          mPdr_,
     'm.pmsIn':        mPmsIn_,
+    'm.packDay':      mPackDay_,
     'm.sentRows':     mSentRows_,
     'm.outFix':       mOutFix_,
     'm.outRedo':      mOutRedo_,

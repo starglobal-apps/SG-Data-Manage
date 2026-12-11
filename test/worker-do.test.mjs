@@ -63,7 +63,7 @@ check('check: service account email + every source and the app spreadsheet open,
 // copy everything
 for (const k of Object.keys(SOURCE_SHEETS).concat(['APP'])) await core.copy(k);
 const st = core.status();
-check('copy: all source sheets + app sheets in the store', st.sheets.length === 15 + 5 && st.sheets.some((s) => s.src === 'ATT' && s.sheet === ' karigar att_666' && s.rows === 2), st);
+check('copy: all source sheets + app sheets in the store', st.sheets.length === 16 + 5 && st.sheets.some((s) => s.src === 'ATT' && s.sheet === ' karigar att_666' && s.rows === 2), st);
 const rt = core.runtime(), G = rt.GAS;
 const users = G.get('readTab_')('USERS');
 check('app sheet date cell -> Date -> date only, like SpreadsheetApp (created_at 2026-12-08)', users.length === 1 && users[0].created_at === '2026-12-08' && users[0].pin === '1111', users);

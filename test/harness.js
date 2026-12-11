@@ -712,6 +712,16 @@ if (DO_MODE) {
   var pi40 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG00393' });
   check('incharge PMS: the hold SRN left out of his lines and of the SRN list', pi40.ok && !pi40.srns.some(r => r.srn === 'SRN0620A') && pi40.lines.every(l => !l.srns.some(x => x.srn === 'SRN0620A')) && pi40.srns.some(r => r.srn === 'SRN0621A'), [pi40.srns.map(r => r.srn), pi40.lines]);
 }
+// ========== 41. packing day report (Packing Incharge Yesterday): plan from the packing bulletin, packed, total till date ==========
+var PB = [['Timestamp'], ['h2']];
+[['Pressman', 20], ['Checker', 10], ['Helper', 30]].forEach(x => PB.push(['t', '2026-07-09', 'SRN0620A', 'TOTE', '', 'op', x[0], 'Packing Bulletin', 1, x[1]]));
+seed(SOURCE_IDS.COST, 'Packing Bulletin Data', PB);
+cacheDelBig_('pack_sam');
+var pk41 = call('admin', 'm.packDay', { factory: '666', date: TODAY });
+var a41 = (pk41.rows || []).filter(r => r.srn === 'SRN0620A')[0], b41 = (pk41.rows || []).filter(r => r.srn === 'SRN0621A')[0];
+check('packing day: plan = 3600 × man-hours of the bulletin roles (press 24 + checker 36 + helper 24) ÷ bulletin time 60 = 5040, packed 500', pk41.ok && a41 && a41.plan === 5040 && a41.packed === 500 && a41.floors === 'FAC666-Packing Ground', [pk41.message, a41]);
+check('packing day: SRN without a packing bulletin shown without a plan; total till the date = the days up to it', b41 && b41.noSam && b41.plan === '' && b41.packed === 120 && a41.ovPacked === 500 && a41.ovPlan === 5040, [b41, a41]);
+check('packing day: bad date refused', !call('admin', 'm.packDay', { factory: '666', date: 'x' }).ok);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

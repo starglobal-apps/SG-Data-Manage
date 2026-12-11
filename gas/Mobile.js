@@ -1314,3 +1314,67 @@ function mPmsIn_(req, user) {
   });
   return { ok: true, code: code, name: code && im[code] ? im[code].name : '', lines: lines, srns: srns, incharges: isManager_(user) ? inchargeList_() : [] };
 }
+
+// ---------- Yesterday report of a Packing Incharge (user, 11 Dec 2026): SRN-wise packing plan vs packed ----------
+// Same rule as Production Planning's Packing Output Report "Plan @ Actual MP": plan = 3600 × man-hours of the roles in
+// the SRN's packing bulletin ÷ the bulletin's total time. Bulletin: COST 'Packing Bulletin Data' (C SRN, G manpower type,
+// J operation total time in sec), every row added up per SRN + manpower type; an SRN without its own bulletin takes one of
+// the same first 7 characters (SRN0621A -> SRN0621…). Man-hours per role from the packing sheet (Finishing_Res) rows.
+function packSam_() {
+  var hit = cacheGetBig_('pack_sam'); if (hit) return hit;
+  var out = {};
+  try {
+    (Sheets.Spreadsheets.Values.get(srcId_('COST'), "'Packing Bulletin Data'!A3:J", { valueRenderOption: 'UNFORMATTED_VALUE' }).values || []).forEach(function(r) {
+      var srn = str_(r[2]), type = str_(r[6]), t = parseFloat(String(r[9] === undefined ? '' : r[9]).replace(/[^0-9.]/g, '')) || 0;
+      if (!srn || !type || !t) return;
+      var o = out[srn] = out[srn] || {}; o[type] = (o[type] || 0) + t;
+    });
+  } catch (e) {}
+  cachePutBig_('pack_sam', out, 600);
+  return out;
+}
+function packSamOf_(sam, srn) {
+  if (sam[srn]) return sam[srn];
+  var pref = String(srn).substring(0, 7), k = Object.keys(sam).filter(function(x) { return x.substring(0, 7) === pref; })[0];
+  return k ? sam[k] : null;
+}
+function packPlan_(sam, mh) {   // mh: { pressman, sup, checker, threadcutter, helper } man-hours
+  var samTot = 0, mhTot = 0;
+  Object.keys(sam || {}).forEach(function(type) {
+    var s = num_(sam[type]); if (!s) return;
+    var t = type.toLowerCase(); samTot += s;
+    mhTot += t.indexOf('press') > -1 ? mh.pressman : t.indexOf('thread') > -1 ? mh.threadcutter : t.indexOf('helper') > -1 ? mh.helper : t.indexOf('sup') > -1 ? mh.sup :
+             (t.indexOf('check') > -1 || t.indexOf('qc') > -1 || t.indexOf('final') > -1 || t.indexOf('endline') > -1) ? mh.checker : 0;
+  });
+  return samTot > 0 ? 3600 * mhTot / samTot : 0;
+}
+// { factory, date } -> rows: one per SRN packed that date: floors, style, day plan / packed, total till the date plan / packed
+function mPackDay_(req, user) {
+  var factory = str_(req.factory).replace(/^FAC/i, '') || '666', date = str_(req.date);
+  if (!isDateStr_(date)) return fail_('DATE', 'Select a date');
+  var sam = packSam_(), days = {};   // srn -> date -> { packed, mh, floors, item }
+  var add = function(d, srn, floor, x) {
+    srn = str_(srn).toUpperCase(); if (!srn || d > date) return;
+    var s = days[srn] = days[srn] || {}, o = s[d] = s[d] || { packed: 0, mh: { pressman: 0, sup: 0, checker: 0, threadcutter: 0, helper: 0 }, floors: {}, item: '' };
+    var h = num_(x.hours);
+    o.packed += num_(x.qty); o.floors[str_(floor) || '—'] = 1; if (!o.item && x.item) o.item = str_(x.item);
+    o.mh.pressman += num_(x.pressman) * h; o.mh.sup += num_(x.supervisor) * h; o.mh.checker += num_(x.checker) * h; o.mh.threadcutter += num_(x.threadcutter) * h; o.mh.helper += num_(x.helper) * h;
+  };
+  pdrRows_(CFG.FINAL_TARGETS.PACKING).forEach(function(r) { var d = dateKey_(r.date); if (d !== '9999-12-31' && pdrFacOk_(r.factory, factory)) add(d, r.srn, r.floor, r); });
+  readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {   // packing still waiting in the app
+    if (str_(r.type) !== 'PACKING' || (str_(r.factory) && str_(r.factory) !== factory)) return;
+    var st = str_(r.status); if (st !== 'Submitted' && st !== 'Approved') return;
+    var p = parseJsonObj_(r.payload); add(str_(r.date), r.srn || p.srn, p.floor || r.dept, p);
+  });
+  var rows = [];
+  Object.keys(days).forEach(function(srn) {
+    var today = days[srn][date]; if (!today || !today.packed) return;
+    var s = packSamOf_(sam, srn), ov = { plan: 0, packed: 0 };
+    Object.keys(days[srn]).forEach(function(d) { var o = days[srn][d]; ov.plan += packPlan_(s, o.mh); ov.packed += o.packed; });
+    var plan = Math.round(packPlan_(s, today.mh));
+    rows.push({ srn: srn, item: today.item, floors: Object.keys(today.floors).sort().join(', '), plan: s ? plan : '', packed: today.packed,
+                ovPlan: s ? Math.round(ov.plan) : '', ovPacked: ov.packed, noSam: !s });
+  });
+  rows.sort(function(a, b) { return a.floors.localeCompare(b.floors) || a.srn.localeCompare(b.srn); });
+  return { ok: true, date: date, factory: factory, rows: rows };
+}
