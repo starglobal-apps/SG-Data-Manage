@@ -53,6 +53,11 @@ function sheetAttAgg_() {
         var k = d + '|' + dept + '|' + shift, o = out[k] = out[k] || { factory: fac, count: 0, roles: {}, hours: 0, rows: {}, srn: '', supervisor: '', incharge: '' };
         o.count += n; o.roles[role] = (o.roles[role] || 0) + n; if (hours > o.hours) o.hours = hours;
         o.rows[role + '|' + hours] = (o.rows[role + '|' + hours] || 0) + n;
+        // quality's own list typed below the line (End Line Checker without supervisor / SRN): kept apart so the quality
+        // work due counts only the line's own End Line Checker (user, 11 Dec 2026); nothing else changes
+        var tagged = !!(str_(g('supervisor')) || str_(g('srn')));
+        if (tagged) o.tagged = true;
+        else if (/end\s*line|line\s*qc|final\s*checker/i.test(role)) { o.qcLoose = o.qcLoose || {}; o.qcLoose[role + '|' + hours] = (o.qcLoose[role + '|' + hours] || 0) + n; }
         o.srn = o.srn || str_(g('srn')).toUpperCase(); o.supervisor = o.supervisor || str_(g('supervisor')); o.incharge = o.incharge || str_(g('incharge'));
       });
     });

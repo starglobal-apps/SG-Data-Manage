@@ -205,14 +205,20 @@ function qaDefHist_(module) {
 }
 // attendance man-hours of the QC: endline = End Line Checker of a stitching line (per line code), final = Checker of a
 // packing floor (per floor). { 'date|FAC666|SL031': { date, factory, key, dept, mpF, mpO, mh } }
+// Endline only from the line's own attendance (user, 11 Dec 2026): the End Line Checker rows quality types separately
+// below the lines (no supervisor / SRN) are not counted (they would double it), and a line with only such a row has
+// no line attendance that day
+var QA_QC_ROLE = /end\s*line|line\s*qc|final\s*checker/i;
 function qaAtt_(module) {
   var A = sheetAttAgg_(), out = {};
   Object.keys(A).forEach(function(k) {
     var p = k.split('|'), d = p[0], dept = p[1], shift = p[2], o = A[k];
     var isPack = /packing|finishing/i.test(dept), isLine = !isPack && /line/i.test(dept);
     if (module === 'endline' ? !isLine : !isPack) return;
+    if (module === 'endline' && Object.keys(o.roles || {}).every(function(r) { return QA_QC_ROLE.test(r); })) return;   // no line block
     Object.keys(o.rows || {}).forEach(function(rk) {
       var i = rk.lastIndexOf('|'), role = rk.slice(0, i), hours = num_(rk.slice(i + 1)), n = num_(o.rows[rk]);
+      if (module === 'endline' && o.tagged && o.qcLoose) n -= num_(o.qcLoose[rk]);   // quality's separate rows out
       if (module === 'endline' ? !/end\s*line/i.test(role) : role.toLowerCase() !== 'checker') return;
       if (n <= 0) return;
       var fac = 'FAC' + (o.factory || '666'), sub = module === 'endline' ? lineKey_(dept) : qaFloorWord_(dept);

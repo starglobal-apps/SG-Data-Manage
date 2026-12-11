@@ -755,13 +755,18 @@ function gasCall(name) {
 }
 var QD = fmtDate_(new Date(new Date().getTime() - 86400000)), QDdmy = QD.split('-').reverse().join('/');
 var K45 = ssById(ATTID).getSheetByName(' karigar att_666');
-K45.data.push(['', '', QD, '666', L1, 'End Line Checker', 8, 2], ['', '', QD, '666', 'FAC666-Packing First', 'Checker', 8, 1]);
+// line 1: its own attendance (supervisor + SRN) with 2 End Line Checkers; below, quality's separate list (no supervisor /
+// SRN): line 1 again (must not double) and line 2 that has no line attendance that day (must not count)
+K45.data.push(['', '', QD, '666', L1, 'Operator', 8, 20, '', 'SG01698-Sachin Kumar', 'S1', 'SRN0620A'], ['', '', QD, '666', L1, 'End Line Checker', 8, 2, '', 'SG01698-Sachin Kumar', 'S1', 'SRN0620A'],
+  ['', '', QD, '666', 'FAC666-Packing First', 'Checker', 8, 1],
+  ['', '', QD, '666', L1, 'End Line Checker', 8, 1, '', 'SG01698-Sachin Kumar'], ['', '', QD, '666', L2, 'End Line Checker', 8, 1, '', 'SG01698-Sachin Kumar']);
 seed(SOURCE_IDS.ENDLINE, 'Quality Endline Defects', [['Time Stamp', 'Date', 'SRN', 'Line Code', 'Floor', 'Checker Name', 'Defect', 'Qty']]);
 seed(SOURCE_IDS.ENDLINE, 'Quality Final Defects', [['Time Stamp', 'Date', 'SRN', 'Line Code', 'Floor', 'Checker Name', 'Defect', 'Qty']]);
 ['sheet_att3', 'qa_sum_endline', 'qa_sum_final', 'qa_defh_endline', 'qa_defh_final'].forEach(k => cacheDelBig_(k));
 var due45 = gasCall('qaDue_', { factory: '666' }, { factory: '666' });
 var dE = due45.items.filter(x => x.module === 'endline' && x.date === QD && x.key === 'SL001')[0], dF = due45.items.filter(x => x.module === 'final' && x.date === QD && x.key === 'First')[0];
-check('quality due: 2 End Line Checkers × 8 h on line 1 = 16 h open; packing First checker 8 h', dE && dE.att === 16 && dE.left === 16 && !dE.isDone && dE.mpF === 2 && dF && dF.att === 8 && !dF.isDone, [dE, dF]);
+check('quality due: only the line\'s own 2 End Line Checkers × 8 h on line 1 = 16 h (quality\'s separate row not doubled); packing First checker 8 h', dE && dE.att === 16 && dE.left === 16 && !dE.isDone && dE.mpF === 2 && dF && dF.att === 8 && !dF.isDone, [dE, dF]);
+check('quality due: a line with only quality\'s separate End Line Checker row (no line attendance) is not counted', !due45.items.some(x => x.module === 'endline' && x.date === QD && x.key === 'SL002'), due45.items.filter(x => x.date === QD));
 check('quality prompt: the date, the app\'s line list and the mixed-module rule', /SIRF/.test(gasCall('qaPrompt_', 'quality', QD, 'FAC666')) && gasCall('qaPrompt_', 'quality', QD, 'FAC666').indexOf(L1) > 0 && /moduleWhy/.test(gasCall('qaPrompt_', 'quality', QD, 'FAC666')));
 var raw45 = gasCall('qaParseJson_', 'Here: ```json\n' + JSON.stringify({ entries: [
   { module: 'endline', moduleWhy: 'heading', sheetCode: '1679', date: QDdmy, factory: 'FAC666', floor: 'FAC666-Quality First', checker: 'Q1 / Rani',
