@@ -15,7 +15,7 @@
 
   // the incharges of the report as this user may see them: [{ name, lines: [...] }] (lines with output that day)
   function groups(r) {
-    var u = state.user || {}, mine = u.role === 'Stitching Incharge' ? codeOf(u.staff) : '';
+    var u = state.user || {}, mine = u.role === 'Stitching Incharge' || u.role === 'Supervisor' ? codeOf(u.staff) : '';   // supervisor: his incharge's lines
     return (r.masters || []).map(function (m) {
       var lines = m.lines.filter(function (l) { return !l.endOnly && (+l.out || +l.planOut) && (!mine || l.mcode === mine); });
       var code = (lines[0] && lines[0].mcode) || '';
@@ -45,7 +45,7 @@
     else if (D.err) html += '<div class="empty">' + esc(D.err) + '<br><button class="btn primary" data-mdre="1" style="margin-top:10px">Try again</button></div>';
     else if (D.r) {
       var gs = groups(D.r);
-      if (!gs.length) html += '<div class="empty">No stitching output on ' + esc(dmy(D.date)) + (state.user && state.user.role === 'Stitching Incharge' ? ' for your lines' : '') + '</div>';
+      if (!gs.length) html += '<div class="empty">No stitching output on ' + esc(dmy(D.date)) + (state.user && state.user.staff ? ' for your lines' : '') + '</div>';
       gs.forEach(function (g, i) { html += table(g) + '<button class="btn wa" data-mdwa="' + i + '" style="display:flex;align-items:center;justify-content:center;gap:8px;margin:6px 0 16px">' + icon('wa') + ' Share image</button>'; });
     }
     $('#mday-body').innerHTML = html;

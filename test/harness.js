@@ -681,6 +681,24 @@ check('admin: m.pmsIn of any incharge + the incharge list; a recorder gets only 
 var pdr38 = call('admin', 'm.pdr', { factory: '666', date: D31 });
 var any38 = []; (pdr38.masters || []).forEach(m => m.lines.forEach(l => any38.push(l)));
 check('m.pdr lines carry the incharge code field (mcode)', pdr38.ok && any38.length > 0 && any38.every(l => 'mcode' in l), any38.slice(0, 2));
+// ========== 39. supervisor tied to an incharge: only the incharge's lines (attendance, output, PMS); moved = new incharge ==========
+call('rec1', 'att.save', { phone: true, rid: 'i39', date: TODAY, factory: '666', dept: L1, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'SG02-Sup', incharge: 'SG00393-Surender kumar gupta', rows: ROWS2 });
+cacheDelBig_('incharge_map');
+var sv39 = call('admin', 'users.save', { name: 'Jeetu Sup', pin: '6611', role: 'Supervisor', factory: '666', depts: [], tabs: [], staff: 'SG01698-Sachin Kumar' });
+check('supervisor saved with his incharge and no lines of his own', sv39.ok, sv39);
+TOK.sup = post({ action: 'login', pin: '6611', lang: 'en' }).token;
+var a39 = call('sup', 'm.all', { factory: '666', date: TODAY });
+var pick39 = (a39.att.lines || []).map(x => x.dept), items39 = (a39.att.items || []).map(x => x.dept);
+check('supervisor: the attendance line list = his incharge\'s lines only (L3), cards of those lines, PMS of the incharge', pick39.join() === L3 && items39.indexOf(L1) < 0 && items39.indexOf(L3) >= 0 && a39.pmsIn && a39.pmsIn.code === 'SG01698', [pick39, items39, a39.pmsIn && a39.pmsIn.code]);
+var ok39 = call('sup', 'att.save', { phone: true, rid: 's39a', date: TODAY, factory: '666', dept: L3, shift: 'Final', srn: 'SRN0621A', floor: 'First', supervisor: 'SG02483-Jeetu', incharge: 'SG01698-Sachin Kumar', rows: [{ role: 'Operator', hours: 8, count: 9 }] });
+var no39 = call('sup', 'att.save', { phone: true, rid: 's39b', date: TODAY, factory: '666', dept: L1, shift: 'Final', srn: 'SRN0620A', floor: 'Ground', supervisor: 'S', incharge: 'I', rows: [{ role: 'Operator', hours: 8, count: 9 }] });
+check('supervisor: attendance of his incharge\'s line saved, another incharge\'s line refused', ok39.ok && !no39.ok && no39.error === 'PERM', [ok39.ok, no39]);
+var uid39 = call('admin', 'users.list', {}).users.filter(u => u.name === 'Jeetu Sup')[0].user_id;
+call('admin', 'users.save', { user_id: uid39, name: 'Jeetu Sup', pin: '6611', role: 'Supervisor', factory: '666', depts: [], tabs: [], staff: 'SG00393-Surender kumar gupta' });
+var b39 = call('sup', 'm.all', { factory: '666', date: TODAY });
+check('moved to another incharge (admin picks the new one): now that incharge\'s lines (L1), not the old ones', (b39.att.lines || []).map(x => x.dept).join() === L1 && b39.pmsIn.code === 'SG00393', [(b39.att.lines || []).map(x => x.dept), b39.pmsIn && b39.pmsIn.code]);
+var r39 = call('rec1', 'm.all', { factory: '666', date: TODAY });
+check('a recorder (no incharge) keeps every line of the factory in the picker', (r39.att.lines || []).length >= 3, (r39.att.lines || []).length);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

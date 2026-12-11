@@ -10,10 +10,11 @@
   // endline pass, final check pass); Packing Incharge -> every unshipped SRN (loading, making, endline, final, packed).
   // Admin / manager: a "View" select (normal / packing / any incharge) to see what they see. Data: m.pmsIn (in m.all for incharges).
   function role() { return (state.user && state.user.role) || ''; }
-  function inView() { return P.as || (role() === 'Stitching Incharge' ? 'stitch' : role() === 'Packing Incharge' ? 'pack' : ''); }
+  // a supervisor tied to an incharge sees what his incharge sees
+  function inView() { return P.as || (role() === 'Stitching Incharge' || (role() === 'Supervisor' && state.user.staff) ? 'stitch' : role() === 'Packing Incharge' ? 'pack' : ''); }
   function apply(r) {
     var d = S.pd.get();
-    if (!P.as && /Incharge$/.test(role()) && d && d.pmsIn && d.pmsIn.ok !== false) P.inc = d.pmsIn;
+    if (!P.as && inView() && d && d.pmsIn && d.pmsIn.ok !== false) P.inc = d.pmsIn;
     var a = document.activeElement, typing = a && a.id === 'pm-q', pos = typing ? a.selectionStart : 0;
     P.rows = r.rows || []; P.err = r.unloadError || ''; S.srnNames = r.names || P.rows.map(function (x) { return x.srn; }); S.srnRows = P.rows; render();
     if (typing) { var i = $('#pm-q'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) {} }

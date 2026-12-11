@@ -275,6 +275,9 @@ function usersSave_(req, user) {
   var tabs = (Array.isArray(req.tabs) ? req.tabs.map(str_) : csv_(req.tabs)).filter(function(t) { return CFG.PHONE_TABS.indexOf(t) >= 0; });
   var staff = str_(req.staff), incharge = /Incharge$/.test(role);
   if (role === 'Stitching Incharge' && !staffCode_(staff)) return fail_('VAL', 'Select the incharge name (with code, e.g. SG01698-Sachin Kumar)');
+  if (role === 'Supervisor' && staff && !staffCode_(staff)) return fail_('VAL', 'Select his incharge from the list');
+  if (role === 'Supervisor' && staff) incharge = true;   // his lines come from his incharge
+  if (!incharge && role !== 'Supervisor') staff = '';
   if (!name) return fail_('VAL', 'Naam likho');
   if (!/^\d{4,8}$/.test(pin)) return fail_('VAL', 'PIN 4 se 8 digit ka number ho');
   if (CFG.USER_ROLES.indexOf(role) < 0) return fail_('VAL', 'Role galat');
@@ -332,9 +335,20 @@ var PHONE_REQ_ = false;
 function canWrite_(user, factory, dept) {
   if (isManager_(user)) return true;
   if (user.factory && user.factory !== str_(factory)) return false;
+  // a supervisor tied to an incharge (Main -> Users): only that incharge's lines (+ lines ticked for him), phone and web
+  var sl = supLines_(user); if (sl) return sl.indexOf(str_(dept)) >= 0;
   if (PHONE_REQ_) return true;
   if (user.depts.length && user.depts.indexOf(str_(dept)) < 0) return false;
   return true;
+}
+// a Supervisor whose incharge is set: the incharge's lines (main stitching sheet / attendance, inchargeMap_) + his own
+// ticked lines; null = not tied to an incharge (the usual rules)
+function supLines_(user) {
+  if (!user || str_(user.role) !== 'Supervisor') return null;
+  var code = staffCode_(user.staff); if (!code) return null;
+  var m = {}; try { m = inchargeMap_(); } catch (e) {}
+  var own = Array.isArray(user.depts) ? user.depts : csv_(user.depts);
+  return Object.keys((m[code] || {}).depts || {}).concat(own);
 }
 
 // ---------- masters ----------

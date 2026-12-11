@@ -283,6 +283,9 @@ function usersSave_(req, user) {
   var tabs = (Array.isArray(req.tabs) ? req.tabs.map(str_) : csv_(req.tabs)).filter(function(t) { return CFG.PHONE_TABS.indexOf(t) >= 0; });
   var staff = str_(req.staff), incharge = /Incharge$/.test(role);
   if (role === 'Stitching Incharge' && !staffCode_(staff)) return fail_('VAL', 'Select the incharge name (with code, e.g. SG01698-Sachin Kumar)');
+  if (role === 'Supervisor' && staff && !staffCode_(staff)) return fail_('VAL', 'Select his incharge from the list');
+  if (role === 'Supervisor' && staff) incharge = true;   // his lines come from his incharge
+  if (!incharge && role !== 'Supervisor') staff = '';
   if (!name) return fail_('VAL', 'Naam likho');
   if (!/^\d{4,8}$/.test(pin)) return fail_('VAL', 'PIN 4 se 8 digit ka number ho');
   if (CFG.USER_ROLES.indexOf(role) < 0) return fail_('VAL', 'Role galat');
@@ -340,9 +343,20 @@ var PHONE_REQ_ = false;
 function canWrite_(user, factory, dept) {
   if (isManager_(user)) return true;
   if (user.factory && user.factory !== str_(factory)) return false;
+  // a supervisor tied to an incharge (Main -> Users): only that incharge's lines (+ lines ticked for him), phone and web
+  var sl = supLines_(user); if (sl) return sl.indexOf(str_(dept)) >= 0;
   if (PHONE_REQ_) return true;
   if (user.depts.length && user.depts.indexOf(str_(dept)) < 0) return false;
   return true;
+}
+// a Supervisor whose incharge is set: the incharge's lines (main stitching sheet / attendance, inchargeMap_) + his own
+// ticked lines; null = not tied to an incharge (the usual rules)
+function supLines_(user) {
+  if (!user || str_(user.role) !== 'Supervisor') return null;
+  var code = staffCode_(user.staff); if (!code) return null;
+  var m = {}; try { m = inchargeMap_(); } catch (e) {}
+  var own = Array.isArray(user.depts) ? user.depts : csv_(user.depts);
+  return Object.keys((m[code] || {}).depts || {}).concat(own);
 }
 
 // ---------- masters ----------
@@ -2967,6 +2981,7 @@ function attIsMine_(user, owners) {
 }
 function lineVisible_(user, owners, dept) {
   if (isManager_(user)) return true;
+  var sl = supLines_(user); if (sl) return sl.indexOf(dept) >= 0;   // supervisor of an incharge: every line of the incharge
   if (owners.length) return attIsMine_(user, owners);
   var mineLines = Array.isArray(user.depts) ? user.depts : csv_(user.depts);
   return !mineLines.length || mineLines.indexOf(dept) >= 0;
@@ -3124,7 +3139,7 @@ function mAllBuild_(factory, date, user) {
              out: safe(function() { return mOut_({ factory: factory }, user); }),
              pms: safe(function() { return mPms_({ factory: factory }, user); }),
              rev: isAdmin_(user) ? safe(function() { return mReview_({ factory: factory }, user); }) : null,
-             pmsIn: /Incharge$/.test(str_(user.role)) ? safe(function() { return mPmsIn_({ factory: factory }, user); }) : null };
+             pmsIn: /Incharge$/.test(str_(user.role)) || (str_(user.role) === 'Supervisor' && staffCode_(user.staff)) ? safe(function() { return mPmsIn_({ factory: factory }, user); }) : null };
   } finally { LEDGER_MEMO_ON_ = false; LEDGER_MEMO_ = null; LITE_MEMO_ = null; }
 }
 
@@ -5986,7 +6001,7 @@ function summaryAgg_() {
 
 
   return {
-    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
+    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","supLines_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
     get(n) { switch (n) {
       case "AFTER_SEND_FN": return AFTER_SEND_FN;
       case "BOSS_NAMES_": return BOSS_NAMES_;
@@ -6321,6 +6336,7 @@ function summaryAgg_() {
       case "sumVal_": return sumVal_;
       case "sum_": return sum_;
       case "summaryAgg_": return summaryAgg_;
+      case "supLines_": return supLines_;
       case "syncLines_": return syncLines_;
       case "tab_": return tab_;
       case "targetGet_": return targetGet_;
@@ -6684,6 +6700,7 @@ function summaryAgg_() {
       case "sumVal_": sumVal_ = v; return true;
       case "sum_": sum_ = v; return true;
       case "summaryAgg_": summaryAgg_ = v; return true;
+      case "supLines_": supLines_ = v; return true;
       case "syncLines_": syncLines_ = v; return true;
       case "tab_": tab_ = v; return true;
       case "targetGet_": targetGet_ = v; return true;
@@ -6715,4 +6732,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:17533,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:105029,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18519,AttSync.js:9274,Attendance.js:17582,Config.js:12738,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:105218,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

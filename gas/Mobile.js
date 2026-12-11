@@ -100,6 +100,7 @@ function attIsMine_(user, owners) {
 }
 function lineVisible_(user, owners, dept) {
   if (isManager_(user)) return true;
+  var sl = supLines_(user); if (sl) return sl.indexOf(dept) >= 0;   // supervisor of an incharge: every line of the incharge
   if (owners.length) return attIsMine_(user, owners);
   var mineLines = Array.isArray(user.depts) ? user.depts : csv_(user.depts);
   return !mineLines.length || mineLines.indexOf(dept) >= 0;
@@ -257,7 +258,7 @@ function mAllBuild_(factory, date, user) {
              out: safe(function() { return mOut_({ factory: factory }, user); }),
              pms: safe(function() { return mPms_({ factory: factory }, user); }),
              rev: isAdmin_(user) ? safe(function() { return mReview_({ factory: factory }, user); }) : null,
-             pmsIn: /Incharge$/.test(str_(user.role)) ? safe(function() { return mPmsIn_({ factory: factory }, user); }) : null };
+             pmsIn: /Incharge$/.test(str_(user.role)) || (str_(user.role) === 'Supervisor' && staffCode_(user.staff)) ? safe(function() { return mPmsIn_({ factory: factory }, user); }) : null };
   } finally { LEDGER_MEMO_ON_ = false; LEDGER_MEMO_ = null; LITE_MEMO_ = null; }
 }
 

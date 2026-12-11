@@ -44,9 +44,10 @@
     // incharge: his name as the sheets write it (from the main stitching sheet / attendance); tabs: what he sees on the phone
     var staffOpts = U.incharges.map(function (x) { return x.code + '-' + x.name.replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, ''); });
     if (u.staff && staffOpts.indexOf(u.staff) < 0) staffOpts.unshift(u.staff);
-    var extra = '<div id="u-inc"' + (/Incharge$/.test(u.role) ? '' : ' hidden') + '><label>Incharge name (as in the main sheet)</label><select id="u-staff"><option value="">— select —</option>' +
+    var withInc = function (r) { return /Incharge$/.test(r) || r === 'Supervisor'; };
+    var extra = '<div id="u-inc"' + (withInc(u.role) ? '' : ' hidden') + '><label id="u-inc-l">' + (u.role === 'Supervisor' ? 'His incharge (he gets the incharge\'s lines)' : 'Incharge name (as in the main sheet)') + '</label><select id="u-staff"><option value="">— select —</option>' +
       staffOpts.map(function (s) { return '<option' + (s === u.staff ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>' +
-      '<p class="hint">Stitching Incharge: his lines are the lines with his name in the main stitching sheet (MASTER NAME) / attendance.</p></div>' +
+      '<p class="hint">Stitching Incharge: his lines are the lines with his name in the main stitching sheet (MASTER NAME) / attendance. Supervisor: sees and fills only his incharge\'s lines — moved to another incharge? pick the new one here.</p></div>' +
       '<label>Phone tabs</label><div class="chips" id="u-tabs" style="flex-wrap:wrap">' + U.tabs.map(function (t) { return '<button type="button" data-tab-pick="' + t + '" class="' + (u.tabs.indexOf(t) >= 0 ? 'on' : '') + '">' + esc(TAB_NAMES[t] || t) + '</button>'; }).join('') + '</div>' +
       '<p class="hint">None ticked = the usual tabs of the role (Incharge: PMS + Yesterday report · Recorder: Attendance, Output, PMS, Report).</p>';
     var html = '<label>' + S.tx('Naam (data me yahi save hoga)', 'Name (saved with the data)') + '</label><input id="u-name" type="text" value="' + esc(u.name) + '" placeholder="' + S.tx('Jaise: Ramesh Kumar', 'e.g. Ramesh Kumar') + '">' +
@@ -60,7 +61,11 @@
       (u.user_id && u.active ? '<button class="btn danger big" id="u-remove" style="margin-top:8px">' + S.tx('User hatao', 'Remove user') + '</button>' : '');
     S.sheet.open(u.user_id ? S.tx('User edit', 'Edit user') : S.tx('Naya user', 'Add user'), html);
     var c = $('#sheet-content');
-    c.onchange = function (e) { if (e.target.id === 'u-role') $('#u-inc').hidden = !/Incharge$/.test(e.target.value); };
+    c.onchange = function (e) {
+      if (e.target.id !== 'u-role') return;
+      var r = e.target.value; $('#u-inc').hidden = !withInc(r);
+      $('#u-inc-l').textContent = r === 'Supervisor' ? 'His incharge (he gets the incharge\'s lines)' : 'Incharge name (as in the main sheet)';
+    };
     c.onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
       if (b.dataset.f !== undefined) { $$('#u-fac button').forEach(function (x) { x.classList.toggle('on', x === b); }); return; }
@@ -76,7 +81,7 @@
       if (b.id === 'u-save') {
         var payload = { user_id: u.user_id, name: $('#u-name').value.trim(), pin: $('#u-pin').value.trim(), role: $('#u-role').value,
           factory: ($('#u-fac button.on') || { dataset: { f: '' } }).dataset.f, depts: $$('#u-depts button.on').map(function (x) { return x.dataset.dept; }), active: $('#u-active').checked,
-          tabs: $$('#u-tabs button.on').map(function (x) { return x.dataset.tabPick; }), staff: /Incharge$/.test($('#u-role').value) ? $('#u-staff').value : '' };
+          tabs: $$('#u-tabs button.on').map(function (x) { return x.dataset.tabPick; }), staff: withInc($('#u-role').value) ? $('#u-staff').value : '' };
         api('users.save', payload).then(function () { toast('Saved: ' + payload.name, 'ok'); S.sheet.close(); S.screens.users(); }).catch(function (er) { toast(er.message, 'bad', 6000); });
       }
     };
