@@ -345,7 +345,9 @@ function canWrite_(user, factory, dept) {
 // a Supervisor whose incharge is set: the incharge's lines (main stitching sheet / attendance, inchargeMap_) + his own
 // ticked lines; null = not tied to an incharge (the usual rules)
 function supLines_(user) {
-  if (!user || str_(user.role) !== 'Supervisor') return null;
+  // a Supervisor with his incharge set, or a Stitching Incharge himself: the incharge's lines — every line's data of
+  // those lines is theirs to see, whoever entered it (user, 11 Dec 2026)
+  if (!user || (str_(user.role) !== 'Supervisor' && str_(user.role) !== 'Stitching Incharge')) return null;
   var code = staffCode_(user.staff); if (!code) return null;
   var m = {}; try { m = inchargeMap_(); } catch (e) {}
   var own = Array.isArray(user.depts) ? user.depts : csv_(user.depts);

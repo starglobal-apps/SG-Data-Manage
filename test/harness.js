@@ -730,6 +730,16 @@ var t42 = rows42.filter(x => hourlyLcFromPlan_(x.date, L1, 'SRN0620A') === 1 && 
 check('SRN report: every row\'s plan = 3600 × man-hours ÷ SAM × plan learning curve (a day at LC 1: 3600 × man-hours ÷ SAM)', rp42.ok && rows42.length > 0 && !bad42.length && t42 && t42.plan === Math.round(3600 * t42.mh / sam42), [bad42.slice(0, 2), rows42.map(x => [x.date, x.mh, x.plan]), sam42]);
 var b42 = rows42.filter(x => x.date < '2026-01-01' || hourlyLcFromPlan_(x.date, L1, 'SRN0620A') === 0)[0];
 check('SRN report: a day before the line\'s plan starts has plan 0 (as Production Planning)', !b42 || b42.plan === 0, b42);
+// ========== 43. incharge / supervisor: every line of the incharge with its data, whoever entered it ==========
+// L1 today: attendance entered by Ravi (rec1) with incharge SG00393 (test 39); the supervisor tied to SG00393 and the incharge himself see it
+call('admin', 'users.save', { name: 'Surender', pin: '5544', role: 'Stitching Incharge', factory: '666', depts: [], tabs: ['matt', 'mout', 'mpms', 'mday'], staff: 'SG00393-Surender kumar gupta' });
+TOK.inc2 = post({ action: 'login', pin: '5544', lang: 'en' }).token;
+var i43 = call('inc2', 'm.all', { factory: '666', date: TODAY }), s43 = call('sup', 'm.all', { factory: '666', date: TODAY });
+var card43 = (i43.att.items || []).filter(x => x.dept === L1)[0], scard43 = (s43.att.items || []).filter(x => x.dept === L1)[0];
+check('incharge (Attendance tab given): his line\'s attendance entered by a recorder is shown; only his lines', card43 && card43.by === 'Ravi' && (i43.att.items || []).every(x => x.dept === L1) && (i43.att.lines || []).map(x => x.dept).join() === L1, [(i43.att.items || []).map(x => x.dept + ':' + x.by), i43.att.lines]);
+check('his supervisor sees the same line card (entered by someone else) too', scard43 && scard43.by === 'Ravi', (s43.att.items || []).map(x => x.dept + ':' + x.by));
+var o43 = call('inc2', 'm.out', { factory: '666' }), lines43 = [].concat.apply([], (o43.groups || []).map(g => g.lines)).concat(o43.waiting || []).map(l => l.dept);
+check('incharge Output tab: only his lines', lines43.length > 0 && lines43.every(d => d === L1), lines43);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();
