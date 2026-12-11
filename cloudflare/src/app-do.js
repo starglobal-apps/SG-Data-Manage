@@ -55,6 +55,8 @@ export class AppDO {
       if (p === 'shadow') return json(this.core.shadowReport());
       if (p === 'mode') return json(this.core.setMode(String(u.searchParams.get('m') || '')));
       if (p === 'flush') { await this.flushSoon(); return json(this.core.status()); }
+      if (p === 'outbox') return json(this.core.store.all("SELECT id, at, state, tries, err, substr(op, 1, 160) AS op FROM outbox WHERE state != 'done' ORDER BY id LIMIT 50"));
+      if (p === 'retry') { this.core.store.run("UPDATE outbox SET state = 'retry' WHERE state IN ('failed', 'conflict')"); await this.flushSoon(); return json(this.core.status()); }
       if (p === 'export') return json({ ok: true, done: await this.core.exportApp() });   // app sheets -> app spreadsheet now
       if (p === 'exportmode') { this.core.store.kvPut('cfg:export', u.searchParams.get('on') === '1' ? 'on' : 'off'); return json({ ok: true, export: this.core.store.kvGet('cfg:export') }); }
       if (p === 'compare') return json(await this.core.compareAll(u.searchParams.get('date') || '', u.searchParams.get('b') || ''));

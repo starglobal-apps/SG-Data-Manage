@@ -128,7 +128,8 @@ export function createOutbox({ store, api, log }) {
         touched[key] = { ssId: op.ssId, sheet: op.sheet };
       } catch (e) {
         const msg = String((e && e.message) || e);
-        group.forEach((g) => store.outMark(g.id, g.tries + 1 >= 8 ? 'failed' : 'retry', msg));
+        // never given up on (a save must reach the sheet): retried on every send and every 5 min until it goes
+        group.forEach((g) => store.outMark(g.id, 'retry', msg));
         out.push({ id: it.id, sheet: op.sheet, kind: op.kind, state: 'retry', note: msg.slice(0, 160) });
         blocked[key] = 1;
       }
