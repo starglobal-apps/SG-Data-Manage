@@ -69,7 +69,8 @@
   }
   function dueCard(items) {
     var open = items.filter(function (x) { return !x.isDone; });
-    var html = '<h2 class="mo-date">Work due <span>' + (open.length ? open.length + ' open' : '') + '</span></h2>';
+    var fl = (Q.home && Q.home.due && Q.home.due.floors) || [];
+    var html = '<h2 class="mo-date">Work due <span>' + (open.length ? open.length + ' open' : '') + '</span></h2>' + (fl.length ? '<div class="qa-dd" style="margin-top:0">Your floor: ' + esc(fl.join(', ')) + '</div>' : '');
     if (!items.length) return html + '<div class="empty">No QC attendance in the last days</div>';
     if (!open.length) return html + '<div class="empty">✓ All QC hours of the last days are entered</div>';
     var last = '';

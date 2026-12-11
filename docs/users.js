@@ -8,7 +8,7 @@
   S.screens.users = function () {
     S.push('users', S.tx('Users & access', 'Users'));
     $('#users-list').innerHTML = '<div class="empty">Loading…</div>';
-    api('users.list').then(function (d) { U.users = d.users; U.roles = d.roles; U.tabs = d.tabs || []; U.incharges = d.incharges || []; render(); }).catch(function (e) { $('#users-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+    api('users.list').then(function (d) { U.users = d.users; U.roles = d.roles; U.tabs = d.tabs || []; U.incharges = d.incharges || []; U.qaFloors = d.qaFloors || []; render(); }).catch(function (e) { $('#users-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
   };
 
   function render() {
@@ -26,9 +26,16 @@
     $('#users-list').innerHTML = html;
   }
 
-  function deptChips(selected) {
+  function deptChips(selected, role) {
     var all = S.M('DEPT'), facs = (state.masters.factories || []);
     var html = '';
+    if (/^Quality /.test(role || '')) {   // quality users: quality floors (none = every floor of the factory)
+      facs.forEach(function (f) {
+        var qf = (U.qaFloors || []).filter(function (x) { return x.indexOf('FAC' + f + '-') === 0; });
+        if (qf.length) html += '<label>FAC' + esc(f) + ' · Quality floors</label><div class="chips" style="flex-wrap:wrap">' + qf.map(function (x) { return '<button type="button" data-dept="' + esc(x) + '" class="' + (selected.indexOf(x) >= 0 ? 'on' : '') + '">' + esc(x.replace(/^FAC\d+-/, '')) + '</button>'; }).join('') + '</div>';
+      });
+      return html + '<p class="hint">Quality floor: endline of that floor\'s lines + final of that packing floor. None selected = every floor.</p>';
+    }
     facs.forEach(function (f) {
       var lines = all.filter(function (d) { return d.factory === f && d.extra === 'STITCH'; }), floors = all.filter(function (d) { return d.factory === f && d.extra === 'PACKING'; });
       if (!lines.length && !floors.length) return;
@@ -54,7 +61,7 @@
       '<div class="row"><div class="field"><label>PIN (4–8 digit)</label><input id="u-pin" type="tel" inputmode="numeric" value="' + esc(u.pin) + '" placeholder="123456"></div>' +
       '<div class="field"><label>Role</label><select id="u-role">' + U.roles.map(function (r) { return '<option' + (r === u.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div></div>' +
       '<label>Factory</label><div class="toggle" id="u-fac"><button type="button" data-f="" class="' + (!u.factory ? 'on' : '') + '">' + S.tx('Dono', 'Both') + '</button>' + (state.masters.factories || []).map(function (f) { return '<button type="button" data-f="' + esc(f) + '" class="' + (u.factory === f ? 'on' : '') + '">FAC' + esc(f) + '</button>'; }).join('') + '</div>' +
-      extra + '<div id="u-depts">' + deptChips(u.depts) + '</div>' +
+      extra + '<div id="u-depts">' + deptChips(u.depts, u.role) + '</div>' +
       '<p class="hint">' + S.tx('Manager / Admin: line na chuno to sab lines. Recorder: sirf chuni hui lines / floors dikhengi.', 'Manager / Admin: no line selected = all lines. Recorder: sees only the selected lines / floors.') + '</p>' +
       '<label class="chk" style="margin-top:8px"><input id="u-active" type="checkbox"' + (u.active ? ' checked' : '') + '> ' + S.tx('Active (login kar sakta hai)', 'Active (can log in)') + '</label>' +
       '<button class="btn primary big" id="u-save">Save</button>' +
@@ -64,6 +71,7 @@
     c.onchange = function (e) {
       if (e.target.id !== 'u-role') return;
       var r = e.target.value; $('#u-inc').hidden = !withInc(r);
+      var keep = $$('#u-depts button.on').map(function (x) { return x.dataset.dept; }); $('#u-depts').innerHTML = deptChips(keep, r);   // lines or quality floors
       $('#u-inc-l').textContent = r === 'Supervisor' ? 'His incharge (he gets the incharge\'s lines)' : 'Incharge name (as in the main sheet)';
     };
     c.onclick = function (e) {

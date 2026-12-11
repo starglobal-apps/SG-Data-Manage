@@ -263,7 +263,7 @@ function usersList_(req, user) {
   return { ok: true, users: usersRows_().map(function(u) {
     return { user_id: str_(u.user_id), name: str_(u.name), pin: str_(u.pin), role: str_(u.role), factory: str_(u.factory),
              depts: csv_(u.depts), active: isTrue_(u.active), created_at: str_(u.created_at), tabs: csv_(u.tabs), staff: str_(u.staff) };
-  }), roles: CFG.USER_ROLES, tabs: CFG.PHONE_TABS, incharges: inchargeList_() };
+  }), roles: CFG.USER_ROLES, tabs: CFG.PHONE_TABS, incharges: inchargeList_(), qaFloors: (function() { try { return qaFloorList_(); } catch (e) { return []; } })() };
 }
 
 // { user_id?, name, pin, role, factory, depts: [], active }  — user_id blank = new user

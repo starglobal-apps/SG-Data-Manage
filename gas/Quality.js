@@ -287,6 +287,30 @@ function qaLists_(fac) {
            defectsBySrn: { endline: dm.endline || {}, final: dm.final || {} }, styleBySrn: styleBySrn };
 }
 
+// quality floors a quality user looks after (Main -> Users: FAC666-Quality First …): { 'FAC666|First': 1 }; none = all.
+// Endline: the lines of that stitching floor (SETTINGS LINE_FLOOR, else line 1-2 Ground / 3-4 First / 5-6 Second;
+// FAC117: Ground); final: the packing floor of the same name (user, 11 Dec 2026)
+function qaFloorList_() {
+  var seen = {}, out = [];
+  QA_FLOOR_FALLBACK.concat(QA_MODS.reduce(function(a, m) { try { qaSumRows_(m).forEach(function(r) { if (/quality/i.test(r.floor) && /^FAC\d+/i.test(r.floor)) a.push(r.floor); }); } catch (e) {} return a; }, []))
+    .forEach(function(f) { f = qaTxt_(f); if (f && !seen[f.toLowerCase()]) { seen[f.toLowerCase()] = 1; out.push(f); } });
+  return out.sort();
+}
+function qaUserFloors_(user) {
+  var out = {}, n = 0;
+  String((user && user.depts) || '').split(',').concat(Array.isArray(user && user.depts) ? user.depts : []).forEach(function(d) {
+    d = qaTxt_(d); if (!/quality/i.test(d)) return;
+    out[qaFacOf_(d, '') + '|' + qaFloorWord_(d)] = 1; n++;
+  });
+  return n ? out : null;
+}
+function qaLineFloor_(dept, lf) {
+  var v = lf[dept] ? lf[dept].value : '';
+  if (v) return qaFloorWord_(v);
+  if (/^FAC117/i.test(dept)) return 'Ground';
+  return lineAutoFloor_(dept) || 'Other';
+}
+
 // ---------- work due ----------
 // { factory } -> per day: endline per line, final per packing floor — attendance man-hours vs hours already entered.
 // A line / floor is done when its own hours are in, or when the whole day's hours of that factory are in (a checker
@@ -296,7 +320,7 @@ function qaDue_(req, user) {
   fac = fac ? 'FAC' + fac.replace(/\D/g, '') : '';
   var today = todayStr_(), from = fmtDate_(new Date(new Date().getTime() - QA_WINDOW_DAYS * 86400000));
   if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
-  var items = [];
+  var items = [], mineF = qaUserFloors_(user), lf = mineF ? masterMap_('LINE_FLOOR') : {};
   QA_MODS.forEach(function(m) {
     var att = qaAtt_(m), done = {}, dayDone = {}, dayAtt = {};
     qaSumRows_(m).forEach(function(r) {
@@ -309,6 +333,7 @@ function qaDue_(req, user) {
     Object.keys(att).forEach(function(k) {
       var a = att[k];
       if (a.date < from || a.date > today || (fac && a.factory !== fac)) return;
+      if (mineF && !mineF[a.factory + '|' + (m === 'endline' ? qaLineFloor_(a.dept, lf) : a.key)]) return;   // his quality floors only
       var dn = done[k] || 0, left = qaR2_(a.mh - dn), dk = a.date + '|' + a.factory, dayLeft = qaR2_((dayAtt[dk] || 0) - (dayDone[dk] || 0));
       var due = qaNextWorkDay_(a.date);
       items.push({ module: m, date: a.date, factory: a.factory, key: a.key, label: m === 'endline' ? a.dept : 'Packing ' + a.key,
@@ -317,7 +342,7 @@ function qaDue_(req, user) {
     });
   });
   items.sort(function(x, y) { return x.date !== y.date ? (x.date < y.date ? 1 : -1) : (x.module !== y.module ? (x.module < y.module ? -1 : 1) : (x.label < y.label ? -1 : 1)); });
-  return { ok: true, today: today, from: from, factory: fac, items: items };
+  return { ok: true, today: today, from: from, factory: fac, items: items, floors: mineF ? Object.keys(mineF).map(function(k) { var p = k.split('|'); return p[0] + '-Quality ' + p[1]; }) : [] };
 }
 
 // ---------- the AI prompt (the DEO dashboard's words: the model reads Hinglish instructions well) ----------

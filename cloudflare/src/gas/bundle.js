@@ -271,7 +271,7 @@ function usersList_(req, user) {
   return { ok: true, users: usersRows_().map(function(u) {
     return { user_id: str_(u.user_id), name: str_(u.name), pin: str_(u.pin), role: str_(u.role), factory: str_(u.factory),
              depts: csv_(u.depts), active: isTrue_(u.active), created_at: str_(u.created_at), tabs: csv_(u.tabs), staff: str_(u.staff) };
-  }), roles: CFG.USER_ROLES, tabs: CFG.PHONE_TABS, incharges: inchargeList_() };
+  }), roles: CFG.USER_ROLES, tabs: CFG.PHONE_TABS, incharges: inchargeList_(), qaFloors: (function() { try { return qaFloorList_(); } catch (e) { return []; } })() };
 }
 
 // { user_id?, name, pin, role, factory, depts: [], active }  — user_id blank = new user
@@ -5213,6 +5213,30 @@ function qaLists_(fac) {
            defectsBySrn: { endline: dm.endline || {}, final: dm.final || {} }, styleBySrn: styleBySrn };
 }
 
+// quality floors a quality user looks after (Main -> Users: FAC666-Quality First …): { 'FAC666|First': 1 }; none = all.
+// Endline: the lines of that stitching floor (SETTINGS LINE_FLOOR, else line 1-2 Ground / 3-4 First / 5-6 Second;
+// FAC117: Ground); final: the packing floor of the same name (user, 11 Dec 2026)
+function qaFloorList_() {
+  var seen = {}, out = [];
+  QA_FLOOR_FALLBACK.concat(QA_MODS.reduce(function(a, m) { try { qaSumRows_(m).forEach(function(r) { if (/quality/i.test(r.floor) && /^FAC\d+/i.test(r.floor)) a.push(r.floor); }); } catch (e) {} return a; }, []))
+    .forEach(function(f) { f = qaTxt_(f); if (f && !seen[f.toLowerCase()]) { seen[f.toLowerCase()] = 1; out.push(f); } });
+  return out.sort();
+}
+function qaUserFloors_(user) {
+  var out = {}, n = 0;
+  String((user && user.depts) || '').split(',').concat(Array.isArray(user && user.depts) ? user.depts : []).forEach(function(d) {
+    d = qaTxt_(d); if (!/quality/i.test(d)) return;
+    out[qaFacOf_(d, '') + '|' + qaFloorWord_(d)] = 1; n++;
+  });
+  return n ? out : null;
+}
+function qaLineFloor_(dept, lf) {
+  var v = lf[dept] ? lf[dept].value : '';
+  if (v) return qaFloorWord_(v);
+  if (/^FAC117/i.test(dept)) return 'Ground';
+  return lineAutoFloor_(dept) || 'Other';
+}
+
 // ---------- work due ----------
 // { factory } -> per day: endline per line, final per packing floor — attendance man-hours vs hours already entered.
 // A line / floor is done when its own hours are in, or when the whole day's hours of that factory are in (a checker
@@ -5222,7 +5246,7 @@ function qaDue_(req, user) {
   fac = fac ? 'FAC' + fac.replace(/\D/g, '') : '';
   var today = todayStr_(), from = fmtDate_(new Date(new Date().getTime() - QA_WINDOW_DAYS * 86400000));
   if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
-  var items = [];
+  var items = [], mineF = qaUserFloors_(user), lf = mineF ? masterMap_('LINE_FLOOR') : {};
   QA_MODS.forEach(function(m) {
     var att = qaAtt_(m), done = {}, dayDone = {}, dayAtt = {};
     qaSumRows_(m).forEach(function(r) {
@@ -5235,6 +5259,7 @@ function qaDue_(req, user) {
     Object.keys(att).forEach(function(k) {
       var a = att[k];
       if (a.date < from || a.date > today || (fac && a.factory !== fac)) return;
+      if (mineF && !mineF[a.factory + '|' + (m === 'endline' ? qaLineFloor_(a.dept, lf) : a.key)]) return;   // his quality floors only
       var dn = done[k] || 0, left = qaR2_(a.mh - dn), dk = a.date + '|' + a.factory, dayLeft = qaR2_((dayAtt[dk] || 0) - (dayDone[dk] || 0));
       var due = qaNextWorkDay_(a.date);
       items.push({ module: m, date: a.date, factory: a.factory, key: a.key, label: m === 'endline' ? a.dept : 'Packing ' + a.key,
@@ -5243,7 +5268,7 @@ function qaDue_(req, user) {
     });
   });
   items.sort(function(x, y) { return x.date !== y.date ? (x.date < y.date ? 1 : -1) : (x.module !== y.module ? (x.module < y.module ? -1 : 1) : (x.label < y.label ? -1 : 1)); });
-  return { ok: true, today: today, from: from, factory: fac, items: items };
+  return { ok: true, today: today, from: from, factory: fac, items: items, floors: mineF ? Object.keys(mineF).map(function(k) { var p = k.split('|'); return p[0] + '-Quality ' + p[1]; }) : [] };
 }
 
 // ---------- the AI prompt (the DEO dashboard's words: the model reads Hinglish instructions well) ----------
@@ -6846,7 +6871,7 @@ function summaryAgg_() {
 
 
   return {
-    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","QA_DEF_FIX","QA_FIELD_MAP","QA_FLOOR_FALLBACK","QA_LBL","QA_MODS","QA_NAME_SKIP","QA_SHORT_NOTE","QA_T","QA_UPLOAD_ROLES","QA_WINDOW_DAYS","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","inchargeSupOut_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPackDay_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","packPlan_","packSamOf_","packSam_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qaAddTo_","qaApplyChanges_","qaAtt_","qaAuditTpf_","qaBalanceDefects_","qaBestMatch_","qaCanUpload_","qaCheckPart_","qaCheck_","qaCheckerHist_","qaChkSplit_","qaContext_","qaDMY_","qaDefHist_","qaDue_","qaFacOf_","qaFindLine_","qaFixName_","qaFlags_","qaFloorWord_","qaHalf_","qaHard_","qaIss_","qaLev_","qaLines_","qaLists_","qaMapFields_","qaMatch_","qaModuleOf_","qaNameKey_","qaNameMatch_","qaNameSim_","qaNameToks_","qaNextWorkDay_","qaNormDate_","qaNormSrn_","qaNum_","qaParseJson_","qaPrompt_","qaQualDone_","qaR2_","qaRebucket_","qaShapePart_","qaShape_","qaShortNote_","qaSlug_","qaSrnNum_","qaStrong_","qaSumRows_","qaTxt_","qaUnsure_","qaVerified_","qaVerifyPrompt_","qaWrite_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","supLines_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
+    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","QA_DEF_FIX","QA_FIELD_MAP","QA_FLOOR_FALLBACK","QA_LBL","QA_MODS","QA_NAME_SKIP","QA_SHORT_NOTE","QA_T","QA_UPLOAD_ROLES","QA_WINDOW_DAYS","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","inchargeSupOut_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPackDay_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","packPlan_","packSamOf_","packSam_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qaAddTo_","qaApplyChanges_","qaAtt_","qaAuditTpf_","qaBalanceDefects_","qaBestMatch_","qaCanUpload_","qaCheckPart_","qaCheck_","qaCheckerHist_","qaChkSplit_","qaContext_","qaDMY_","qaDefHist_","qaDue_","qaFacOf_","qaFindLine_","qaFixName_","qaFlags_","qaFloorList_","qaFloorWord_","qaHalf_","qaHard_","qaIss_","qaLev_","qaLineFloor_","qaLines_","qaLists_","qaMapFields_","qaMatch_","qaModuleOf_","qaNameKey_","qaNameMatch_","qaNameSim_","qaNameToks_","qaNextWorkDay_","qaNormDate_","qaNormSrn_","qaNum_","qaParseJson_","qaPrompt_","qaQualDone_","qaR2_","qaRebucket_","qaShapePart_","qaShape_","qaShortNote_","qaSlug_","qaSrnNum_","qaStrong_","qaSumRows_","qaTxt_","qaUnsure_","qaUserFloors_","qaVerified_","qaVerifyPrompt_","qaWrite_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","supLines_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
     get(n) { switch (n) {
       case "AFTER_SEND_FN": return AFTER_SEND_FN;
       case "BOSS_NAMES_": return BOSS_NAMES_;
@@ -7148,11 +7173,13 @@ function summaryAgg_() {
       case "qaFindLine_": return qaFindLine_;
       case "qaFixName_": return qaFixName_;
       case "qaFlags_": return qaFlags_;
+      case "qaFloorList_": return qaFloorList_;
       case "qaFloorWord_": return qaFloorWord_;
       case "qaHalf_": return qaHalf_;
       case "qaHard_": return qaHard_;
       case "qaIss_": return qaIss_;
       case "qaLev_": return qaLev_;
+      case "qaLineFloor_": return qaLineFloor_;
       case "qaLines_": return qaLines_;
       case "qaLists_": return qaLists_;
       case "qaMapFields_": return qaMapFields_;
@@ -7180,6 +7207,7 @@ function summaryAgg_() {
       case "qaSumRows_": return qaSumRows_;
       case "qaTxt_": return qaTxt_;
       case "qaUnsure_": return qaUnsure_;
+      case "qaUserFloors_": return qaUserFloors_;
       case "qaVerified_": return qaVerified_;
       case "qaVerifyPrompt_": return qaVerifyPrompt_;
       case "qaWrite_": return qaWrite_;
@@ -7581,11 +7609,13 @@ function summaryAgg_() {
       case "qaFindLine_": qaFindLine_ = v; return true;
       case "qaFixName_": qaFixName_ = v; return true;
       case "qaFlags_": qaFlags_ = v; return true;
+      case "qaFloorList_": qaFloorList_ = v; return true;
       case "qaFloorWord_": qaFloorWord_ = v; return true;
       case "qaHalf_": qaHalf_ = v; return true;
       case "qaHard_": qaHard_ = v; return true;
       case "qaIss_": qaIss_ = v; return true;
       case "qaLev_": qaLev_ = v; return true;
+      case "qaLineFloor_": qaLineFloor_ = v; return true;
       case "qaLines_": qaLines_ = v; return true;
       case "qaLists_": qaLists_ = v; return true;
       case "qaMapFields_": qaMapFields_ = v; return true;
@@ -7613,6 +7643,7 @@ function summaryAgg_() {
       case "qaSumRows_": qaSumRows_ = v; return true;
       case "qaTxt_": qaTxt_ = v; return true;
       case "qaUnsure_": qaUnsure_ = v; return true;
+      case "qaUserFloors_": qaUserFloors_ = v; return true;
       case "qaVerified_": qaVerified_ = v; return true;
       case "qaVerifyPrompt_": qaVerifyPrompt_ = v; return true;
       case "qaWrite_": qaWrite_ = v; return true;
@@ -7715,4 +7746,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18875,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:113139,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Quality.js:47754,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:113139,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Quality.js:49341,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
