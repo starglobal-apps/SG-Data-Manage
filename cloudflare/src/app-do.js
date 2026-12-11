@@ -2,6 +2,7 @@
 // SQLite-backed (Workers Free). For now only admin routes (copy from Google, status); the phone still uses Apps Script.
 // A plain class (state, env) so node tests can import the Worker without Cloudflare-only modules.
 import { createCore, PRE_SYNC, exportDue } from './do-core.js';
+import { createQa, claudeReader, QA_ACTIONS } from './qa.js';
 
 const SYNC_MIN = 5;
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -10,6 +11,8 @@ export class AppDO {
   constructor(state, env) {
     this.state = state; this.env = env;
     this.core = createCore({ sql: state.storage.sql, txn: (fn) => state.storage.transactionSync(fn), env });
+    // quality entry from photos (qa.js): its own tables; the AI reads in the background
+    this.qa = createQa({ sql: state.storage.sql, runtime: () => this.core.runtime(), read: (env && env.QA_READER) || claudeReader(env || {}) });
     this.busy = null;    // the refresh from Google running now (a reply waits for it: never half-new data)
     this.again = null;   // another refresh asked for while one runs (after-save: with MASTER DATA or not)
   }
@@ -44,6 +47,8 @@ export class AppDO {
       try { this.core.store.kvPurge(); } catch (e) {}   // cache entries past their time
       await this.refresh('all');
     } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
+    // quality photos the AI has not read yet (the object slept, or a reading got stuck) — after the sync, not before it
+    try { this.qa.purge(); await this.qa.work(); } catch (e) {}
   }
   async fetch(request) {
     const u = new URL(request.url), p = u.pathname.replace(/^\/admin\//, '');
@@ -78,6 +83,14 @@ export class AppDO {
           // the app lives here: a save runs here; the main sheets it may write are read again first, sent to Google after
           const action = (/"action"\s*:\s*"([A-Za-z0-9_.]+)"/.exec(body) || [])[1] || '';
           if (PRE_SYNC[action]) await this.core.preSync(action);
+          if (QA_ACTIONS.has(action)) {   // quality photos: handled here (images + the AI), the rules in gas/Quality.js
+            let req = null; try { req = JSON.parse(body); } catch (e) {}
+            const out = req ? await this.qa.handle(req) : { ok: false, error: 'BAD_JSON', message: 'Bad request' };
+            if (out && out.kick) { delete out.kick; this.qa.work(); }   // reads in the background; the phone asks again
+            const ob2 = this.core.store.outCount();
+            if (ob2.new || ob2.retry) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();
+            return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+          }
           const text = this.core.runtime().handle(body);
           const ob = this.core.store.outCount();
           if (ob.new || ob.retry || exportDue(this.core.store)) this.state.waitUntil ? this.state.waitUntil(this.flushSoon()) : this.flushSoon();

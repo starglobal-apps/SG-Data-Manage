@@ -40,9 +40,9 @@ var CFG = {
     TRANSFERS: ['date', 'time']
   },
 
-  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge'],
+  USER_ROLES: ['Data Collector', 'Supervisor', 'Manager', 'Admin', 'Stitching Incharge', 'Packing Incharge', 'Quality Incharge', 'Quality Supervisor'],
   // phone tabs the admin can give a user (Main -> Users); none ticked = the usual tabs of the role
-  PHONE_TABS: ['matt', 'mout', 'mpms', 'mrep', 'mday'],
+  PHONE_TABS: ['matt', 'mout', 'mpms', 'mrep', 'mday', 'mqa'],
 
   SHIFTS: [
     { key: 'Final', label: 'Day (9 AM – 6 PM)',  hours: 8, hourOptions: [8, 7, 4] },

@@ -283,7 +283,7 @@ function usersSave_(req, user) {
   if (!/^\d{4,8}$/.test(pin)) return fail_('VAL', 'PIN 4 se 8 digit ka number ho');
   if (CFG.USER_ROLES.indexOf(role) < 0) return fail_('VAL', 'Role galat');
   if (factory && CFG.FACTORIES.indexOf(factory) < 0) return fail_('VAL', 'Factory galat');
-  if (role !== 'Admin' && role !== 'Manager' && !incharge && !depts.length) return fail_('VAL', 'Kam se kam ek line / floor chuno');
+  if (role !== 'Admin' && role !== 'Manager' && !incharge && !/^Quality /.test(role) && !depts.length) return fail_('VAL', 'Kam se kam ek line / floor chuno');   // quality: every line of his factory
 
   var rows = readTab_(CFG.TABS.USERS);
   var dup = rows.filter(function(u) { return str_(u.pin) === pin && str_(u.user_id) !== id; })[0];

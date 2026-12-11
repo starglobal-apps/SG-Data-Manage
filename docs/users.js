@@ -3,7 +3,7 @@
   'use strict';
   var S = window.SG, $ = S.$, $$ = S.$$, esc = S.esc, api = S.api, state = S.state, toast = S.toast, icon = S.icon;
   var U = { users: [], roles: [], tabs: [], incharges: [] };
-  var TAB_NAMES = { matt: 'Attendance', mout: 'Output', mpms: 'PMS', mrep: 'Report', mday: 'Yesterday report' };
+  var TAB_NAMES = { matt: 'Attendance', mout: 'Output', mpms: 'PMS', mrep: 'Report', mday: 'Yesterday report', mqa: 'Quality' };
 
   S.screens.users = function () {
     S.push('users', S.tx('Users & access', 'Users'));
@@ -13,7 +13,7 @@
 
   function render() {
     var html = '<button class="btn primary big" id="user-new" style="margin:0 0 10px">' + S.tx('+ Naya user', '+ Add user') + '</button>';
-    var groups = { Admin: [], Manager: [], 'Stitching Incharge': [], 'Packing Incharge': [], Supervisor: [], 'Data Collector': [] };
+    var groups = { Admin: [], Manager: [], 'Stitching Incharge': [], 'Packing Incharge': [], 'Quality Incharge': [], 'Quality Supervisor': [], Supervisor: [], 'Data Collector': [] };
     U.users.forEach(function (u) { (groups[u.role] = groups[u.role] || []).push(u); });
     Object.keys(groups).forEach(function (role) {
       if (!groups[role].length) return;
@@ -44,12 +44,12 @@
     // incharge: his name as the sheets write it (from the main stitching sheet / attendance); tabs: what he sees on the phone
     var staffOpts = U.incharges.map(function (x) { return x.code + '-' + x.name.replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, ''); });
     if (u.staff && staffOpts.indexOf(u.staff) < 0) staffOpts.unshift(u.staff);
-    var withInc = function (r) { return /Incharge$/.test(r) || r === 'Supervisor'; };
+    var withInc = function (r) { return (/Incharge$/.test(r) && !/^Quality /.test(r)) || r === 'Supervisor'; };
     var extra = '<div id="u-inc"' + (withInc(u.role) ? '' : ' hidden') + '><label id="u-inc-l">' + (u.role === 'Supervisor' ? 'His incharge (he gets the incharge\'s lines)' : 'Incharge name (as in the main sheet)') + '</label><select id="u-staff"><option value="">— select —</option>' +
       staffOpts.map(function (s) { return '<option' + (s === u.staff ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>' +
       '<p class="hint">Stitching Incharge: his lines are the lines with his name in the main stitching sheet (MASTER NAME) / attendance. Supervisor: sees and fills only his incharge\'s lines — moved to another incharge? pick the new one here.</p></div>' +
       '<label>Phone tabs</label><div class="chips" id="u-tabs" style="flex-wrap:wrap">' + U.tabs.map(function (t) { return '<button type="button" data-tab-pick="' + t + '" class="' + (u.tabs.indexOf(t) >= 0 ? 'on' : '') + '">' + esc(TAB_NAMES[t] || t) + '</button>'; }).join('') + '</div>' +
-      '<p class="hint">None ticked = the usual tabs of the role (Incharge: PMS + Yesterday report · Recorder: Attendance, Output, PMS, Report).</p>';
+      '<p class="hint">None ticked = the usual tabs of the role (Incharge: PMS + Yesterday report · Quality Incharge / Supervisor: Quality · Recorder: Attendance, Output, PMS, Report).</p>';
     var html = '<label>' + S.tx('Naam (data me yahi save hoga)', 'Name (saved with the data)') + '</label><input id="u-name" type="text" value="' + esc(u.name) + '" placeholder="' + S.tx('Jaise: Ramesh Kumar', 'e.g. Ramesh Kumar') + '">' +
       '<div class="row"><div class="field"><label>PIN (4–8 digit)</label><input id="u-pin" type="tel" inputmode="numeric" value="' + esc(u.pin) + '" placeholder="123456"></div>' +
       '<div class="field"><label>Role</label><select id="u-role">' + U.roles.map(function (r) { return '<option' + (r === u.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></div></div>' +

@@ -7,7 +7,7 @@
   // Cloudflare Worker in front of Apps Script (cloudflare/): m.all comes from its D1 cache. Empty = call Apps Script directly.
   var WORKER_URL = (window.SG_CONFIG && window.SG_CONFIG.WORKER_URL) || '';
   var VERSION = '2.0';
-  var BUILD = 'v129';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
+  var BUILD = 'v130';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
@@ -84,7 +84,7 @@
     if (name === 'review' && !isAdmin()) name = 'home';
     if (isRecorder() && (name === 'reports' || name === 'data' || name === 'pms')) name = 'home';
     if (isMobile() && userTabs().indexOf(name) < 0) name = userTabs()[0];
-    if (!isMobile() && (name === 'matt' || name === 'mout' || name === 'mpms' || name === 'mrep' || name === 'mrev' || name === 'mday')) name = 'home';
+    if (!isMobile() && (name === 'matt' || name === 'mout' || name === 'mpms' || name === 'mrep' || name === 'mrev' || name === 'mday' || name === 'mqa')) name = 'home';
     applyRoleNav();
     if (nav.sub || nav.tab !== name) pushHist({ tab: name });
     nav.tab = name; nav.sub = null;
@@ -101,6 +101,7 @@
     else if (name === 'mrep') setHeader('Reports', 'FAC' + state.factory + ' · SRN report · Production output', false);
     else if (name === 'mrev') setHeader('Approve output', 'FAC' + state.factory + ' · waiting for approval', false);
     else if (name === 'mday') setHeader('Yesterday report', 'FAC' + state.factory + ' · day + total till date', false);
+    else if (name === 'mqa') setHeader('Quality', 'FAC' + state.factory + ' · endline + final QC entry', false);
     else if (name === 'target') setHeader('Hourly target', 'FAC' + state.factory + ' · ' + fmtDay(state.date) + ' · attendance × SAM', false);
     else if (name === 'grid') setHeader('Aaj ke ghante', 'FAC' + state.factory + ' · ' + fmtDay(state.date) + ' · cell tap = bharo', false);
     else if (name === 'review') setHeader('Review', 'FAC' + state.factory, false);
@@ -304,11 +305,11 @@
   function isRecorder() { return !!state.user && !isManager(); }
   // Phone = the simple app: Attendance · Output · Main. The web (computer) keeps every tab exactly as before.
   // An admin/manager on a phone can switch to the full app from Main (sg_full).
-  var PHONE_TABS = ['matt', 'mout', 'mpms', 'mrep', 'mday', 'mrev', 'main'];   // mrev: admin only
+  var PHONE_TABS = ['matt', 'mout', 'mpms', 'mrep', 'mday', 'mqa', 'mrev', 'main'];   // mrev: admin only
   // the phone tabs this user sees: ticked by the admin (Main -> Users), else the role's usual ones; Approve only admin
   function userTabs() {
     var u = state.user || {}, t = (u.tabs || []).filter(function (x) { return PHONE_TABS.indexOf(x) >= 0 && x !== 'mrev' && x !== 'main'; });
-    if (!t.length) t = /Incharge$/.test(u.role || '') ? ['mpms', 'mday'] : isManager() ? ['matt', 'mout', 'mpms', 'mrep', 'mday'] : ['matt', 'mout', 'mpms', 'mrep'];
+    if (!t.length) t = /^Quality /.test(u.role || '') ? ['mqa'] : /Incharge$/.test(u.role || '') ? ['mpms', 'mday'] : isManager() ? ['matt', 'mout', 'mpms', 'mrep', 'mday'] : ['matt', 'mout', 'mpms', 'mrep'];
     return t.concat(isAdmin() ? ['mrev', 'main'] : ['main']);
   }
   function isPhoneScreen() { try { return window.matchMedia('(max-width: 820px)').matches; } catch (e) { return false; } }
@@ -330,7 +331,7 @@
       var t = b.dataset.tab;
       if (mob) { b.hidden = userTabs().indexOf(t) < 0; return; }
       b.hidden = false;
-      if (t === 'matt' || t === 'mout' || t === 'mpms' || t === 'mrep' || t === 'mrev' || t === 'mday') b.hidden = true;
+      if (t === 'matt' || t === 'mout' || t === 'mpms' || t === 'mrep' || t === 'mrev' || t === 'mday' || t === 'mqa') b.hidden = true;
       if (t === 'reports' || t === 'data' || t === 'pms') b.hidden = rec;
       if (t === 'review') b.hidden = !isAdmin();
     });

@@ -20,6 +20,7 @@ const READ_ACTIONS = new Set([
   'factory.today', 'line.today', 'review.count', 'review.list', 'users.recorders', 'users.list', 'staff.list', 'pms.get',
   'report.check', 'report.line', 'report.packing', 'report.srn', 'report.endline', 'target.get', 'defects.list',
   'manpower.get', 'audit.recent', 'push.sub', 'push.unsub', 'push.key', 'push.status', 'push.test',
+  'qa.home', 'qa.list', 'qa.get', 'qa.photo',
 ]);
 // D1 limits a value to ~2 MB, so a payload is stored in parts.
 const CHUNK = 500000;

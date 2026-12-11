@@ -744,6 +744,48 @@ check('incharge Output tab: only his lines', lines43.length > 0 && lines43.every
 var p44 = call('admin', 'm.pmsIn', { factory: '666', code: 'SG01698' });   // L3, SRN0621A open in both test modes
 var l44 = (p44.lines || []).filter(l => l.dept === L3)[0], s44 = l44 && l44.srns.filter(r => (r.sups || []).length)[0];
 check('incharge PMS: supervisors per line + SRN with their output (names without the code)', s44 && s44.sups.length > 0 && s44.sups.every(u => u.name && typeof u.out === 'number'), l44 && l44.srns.map(r => [r.srn, r.sups]));
+// ========== 45. quality entry from photos (gas/Quality.js): work due, AI JSON -> draft, checks, rows into the QMS sheets ==========
+function gasCall(name) {
+  var a = [].slice.call(arguments, 1);
+  if (!DO_MODE) return globalThis[name].apply(null, a);
+  var before = extSnap(), res = RT.run.apply(null, [name].concat(a));
+  var ops = RT.store.all("SELECT id, op FROM outbox WHERE state = 'new' ORDER BY id").map(r => JSON.parse(r.op));
+  if (ops.length) { RT.store.run("UPDATE outbox SET state = 'done' WHERE state = 'new'"); REPLAY.push({ action: name, before: before, ops: ops, after: extSnap() }); }
+  return res;
+}
+var QD = fmtDate_(new Date(new Date().getTime() - 86400000)), QDdmy = QD.split('-').reverse().join('/');
+var K45 = ssById(ATTID).getSheetByName(' karigar att_666');
+K45.data.push(['', '', QD, '666', L1, 'End Line Checker', 8, 2], ['', '', QD, '666', 'FAC666-Packing First', 'Checker', 8, 1]);
+seed(SOURCE_IDS.ENDLINE, 'Quality Endline Defects', [['Time Stamp', 'Date', 'SRN', 'Line Code', 'Floor', 'Checker Name', 'Defect', 'Qty']]);
+seed(SOURCE_IDS.ENDLINE, 'Quality Final Defects', [['Time Stamp', 'Date', 'SRN', 'Line Code', 'Floor', 'Checker Name', 'Defect', 'Qty']]);
+['sheet_att3', 'qa_sum_endline', 'qa_sum_final', 'qa_defh_endline', 'qa_defh_final'].forEach(k => cacheDelBig_(k));
+var due45 = gasCall('qaDue_', { factory: '666' }, { factory: '666' });
+var dE = due45.items.filter(x => x.module === 'endline' && x.date === QD && x.key === 'SL001')[0], dF = due45.items.filter(x => x.module === 'final' && x.date === QD && x.key === 'First')[0];
+check('quality due: 2 End Line Checkers × 8 h on line 1 = 16 h open; packing First checker 8 h', dE && dE.att === 16 && dE.left === 16 && !dE.isDone && dE.mpF === 2 && dF && dF.att === 8 && !dF.isDone, [dE, dF]);
+check('quality prompt: the date, the app\'s line list and the mixed-module rule', /SIRF/.test(gasCall('qaPrompt_', 'quality', QD, 'FAC666')) && gasCall('qaPrompt_', 'quality', QD, 'FAC666').indexOf(L1) > 0 && /moduleWhy/.test(gasCall('qaPrompt_', 'quality', QD, 'FAC666')));
+var raw45 = gasCall('qaParseJson_', 'Here: ```json\n' + JSON.stringify({ entries: [
+  { module: 'endline', moduleWhy: 'heading', sheetCode: '1679', date: QDdmy, factory: 'FAC666', floor: 'FAC666-Quality First', checker: 'Q1 / Rani',
+    rows: [{ srn: '620-A', line: 'Line 1', wh: 16, total: 100, pass: 90, fail: 12, unsure: [] }], defects: [{ srn: 'SRN0620A', defect: 'Stitch Open', qty: 9 }] },
+  { module: 'final', moduleWhy: 'heading', sheetCode: '2210', date: QDdmy, floor: 'FAC666-Quality First', checker: 'Q9', rows: [{ srn: 'SRN0620A', wh: 8, total: 50, pass: 50, fail: 0 }], defects: [] },
+  { module: 'endline', sheetCode: '1680', date: '1/1/2026', checker: 'Q2', rows: [{ srn: 'SRN0620A', wh: 8, total: 10, pass: 10, fail: 0 }] }] }) + '\n```');
+var dr45 = gasCall('qaShape_', 'quality', raw45, QD, '666', []), e45 = dr45.parts.endline.rows[0];
+check('quality draft: SRN / line / two checkers read, the fail audited (100 - 90 = 10), defects balanced to the fail, other-date sheet left out',
+  dr45.parts.endline.rows.length === 1 && e45.srn === 'SRN0620A' && e45.line === L1 && e45.checker === 'Q1' && e45.checker2 === 'Rani' && e45.fail === 10 &&
+  dr45.parts.endline.defects[0].qty === 10 && dr45.parts.final.rows.length === 1, dr45);
+var ck45 = gasCall('qaCheck_', dr45), mE = (ck45.draft.parts.endline.match || []).filter(m => m.label === 'SL001')[0];
+check('quality checks: nothing that stops it; W/H 16 matches the open attendance; unknown checker 2 warned', ck45.musts === 0 && mE && mE.ok && ck45.issues.some(x => /Rani/.test(x.msg)), ck45.issues);
+var bad45 = JSON.parse(JSON.stringify(ck45.draft)); bad45.parts.endline.rows[0].srn = ''; bad45.parts.endline.rows[0].checker = '';
+var bk45 = gasCall('qaCheck_', bad45);
+check('quality checks: a row without SRN / checker cannot go', bk45.musts >= 2 && gasCall('qaWrite_', bad45, { name: 'Admin' }).ok === false, bk45.issues.filter(x => x.must));
+var w45 = gasCall('qaWrite_', ck45.draft, { name: 'Admin' });
+var qe = ssById(SOURCE_IDS.ENDLINE).getSheetByName('Quality Endline data').data.filter(r => r && r[7] && (r[7] === 'Q1' || r[7] === 'Rani') && dateKey_(r[2]) === QD);
+var qd = ssById(SOURCE_IDS.ENDLINE).getSheetByName('Quality Endline Defects').data.filter(r => r && r[6] === 'Stitch Open');
+var qf = ssById(SOURCE_IDS.ENDLINE).getSheetByName('Quality Final data').data.filter(r => r && r[7] === 'Q9');
+check('quality approve: two checkers 50-50 (check 50/50, pass 45/45, W/H 8/8), defects 5/5 with the line, final row in Quality Final data',
+  w45.ok && qe.length === 2 && qe.every(r => r[9] === 50 && r[10] === 45 && r[11] === 5 && r[8] === 8 && r[5] === L1 && r[1] === 'FAC666' && r[3] === 'SRN0620A') &&
+  qd.length === 2 && qd.every(r => r[7] === 5 && r[3] === L1) && qf.length === 1 && qf[0][9] === 50, [w45, qe, qd, qf]);
+var due45b = gasCall('qaDue_', { factory: '666' }, { factory: '666' }), dE2 = due45b.items.filter(x => x.module === 'endline' && x.date === QD && x.key === 'SL001')[0];
+check('quality due after approve: line 1 done (16 of 16 h in)', dE2 && dE2.isDone && dE2.done === 16, dE2);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

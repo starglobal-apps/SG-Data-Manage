@@ -13,7 +13,7 @@ export const SOURCE_SHEETS = {
   ATT: [' karigar att_666', 'OT att', '117', 'Data'],
   STITCH117: ['FAC117-Stitching Output'],
   PACKING: ['Finishing_Res'],
-  ENDLINE: ['Quality Endline data', 'Defect validation', 'Quality Final data'],
+  ENDLINE: ['Quality Endline data', 'Defect validation', 'Quality Final data', 'Quality Endline Defects', 'Quality Final Defects'],
   LOADING: ['loading_chalaan', 'Unloading_chalaan'],
   ALLORDER: ['All Orders'],
   PLAN: ['Making Plan Response for Production'],
@@ -35,6 +35,7 @@ export const PRE_SYNC = {
   'm.trCreate': ['ATT'], 'm.reviewEdit': ['ATT', 'STITCH117'], 'm.reviewDecide': ['ATT', 'STITCH117'], 'm.outFix': ['ATT', 'STITCH117'],
   'm.outRedo': ['ATT', 'STITCH117'], 'm.warm': ['ATT', 'STITCH117'], 'review.send': ['ATT', 'STITCH117', 'ENDLINE', 'PACKING'],
   'review.decide': ['ATT', 'STITCH117', 'ENDLINE', 'PACKING'], 'att.send': ['ATT'], 'admin.importNow': ['ATT', 'STITCH117'], 'defects.add': ['ENDLINE'],
+  'qa.approve': ['ENDLINE'],
 };
 const toSerial = (d) => (d.getTime() + IST_MS) / 86400000 + 25569;
 

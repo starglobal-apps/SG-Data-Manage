@@ -96,9 +96,12 @@
         .catch(function (er) { S.toast(er.message, 'bad', 7000); b.disabled = false; });
     };
   }
+  // quality photos waiting (mqa.js asks the server)
+  function qaMount() { return S.qaRevCard ? '<div id="qa-rev-cta"></div>' : ''; }
+  function qaFill() { var m = $('#qa-rev-cta'); if (m && S.qaRevCard) S.qaRevCard(m); }
   function render() {
-    if (!R.items.length) { $('#mrev-body').innerHTML = pdrCard() + fixBtn() + '<div class="empty">✓ Nothing waiting for approval</div>'; return; }
-    var html = pdrCard() + fixBtn() + '<button class="btn ok big" data-all="1" style="margin:0 0 10px">Approve all · ' + R.items.length + '</button>', last = '';
+    if (!R.items.length) { $('#mrev-body').innerHTML = qaMount() + pdrCard() + fixBtn() + '<div class="empty">✓ Nothing waiting for approval</div>'; qaFill(); return; }
+    var html = qaMount() + pdrCard() + fixBtn() + '<button class="btn ok big" data-all="1" style="margin:0 0 10px">Approve all · ' + R.items.length + '</button>', last = '';
     R.items.forEach(function (it) {
       if (it.date !== last) { last = it.date; html += '<h2 class="mo-date">' + esc(S.fmtDay(it.date)) + '</h2>'; }
       var block = it.flags.filter(function (f) { return f.level === 'block'; }).length;
@@ -111,7 +114,7 @@
         (it.noFloor ? '<div class="rv-floor"><select data-floorsel="' + esc(it.dept) + '"><option value="">— floor of ' + esc(S.shortLine(it.dept)) + ' —</option>' + ['Ground', 'First', 'Second'].map(function (f) { return '<option>' + f + '</option>'; }).join('') + '</select><button class="btn small" data-setfloor="' + esc(it.dept) + '">Set floor</button></div>' : '') +
         '<div class="rv-acts four">' + (it.edit ? '<button class="btn small ghost" data-edit="' + esc(it.id) + '">Edit</button>' : '') + '<button class="btn small ghost" data-rv="' + esc(it.id) + '">Review</button><button class="btn small danger" data-rej="' + esc(it.id) + '">Reject</button><button class="btn small ok" data-ok="' + esc(it.id) + '"' + (block ? ' data-block="1"' : '') + '>Approve</button></div></div>';
     });
-    $('#mrev-body').innerHTML = html;
+    $('#mrev-body').innerHTML = html; qaFill();
   }
   function decide(ids, decision, remark, reasons) {
     if (R.busy) return; R.busy = true;
