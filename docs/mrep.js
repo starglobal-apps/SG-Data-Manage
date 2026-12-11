@@ -150,6 +150,7 @@
       .catch(function (e) { P.busy = false; P.err = e.message; P.r = null; render(); });
   }
   S.openSrnReport = function (srn) { S.tab('mrep'); load(srn); };
+  S.morImage = function (r) { return reportImage(r); };   // the same image from the Output tab's "Format"
   S.openPdr = function (date, wk) { P.mode = 'pdr'; try { localStorage.setItem('sg_rep_mode', 'pdr'); } catch (e) {} P.wk = !!wk; P.pdate = date || (wk ? lastWeek().to : yesterday()); P.pdr = null; S.tab('mrep'); loadPdr(); };
 
   // WhatsApp: an image of the report in its printed format (the text version stays below for reference)

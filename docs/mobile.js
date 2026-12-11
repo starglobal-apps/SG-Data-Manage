@@ -43,6 +43,25 @@
   // today's shift output opens 30 min before the line's work ends (5:30 PM; whole line on half day: 12:30 PM)
   function hmNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function hm12(hm) { var p = String(hm).split(':'), h = +p[0]; return (h % 12 || 12) + ':' + p[1] + (h >= 12 ? ' PM' : ' AM'); }
+  // "Format" on a saved output: the same Making Output Report the admin sees in Approve -> Review (to copy into the paper format)
+  function fmtBtns(l) {
+    var seen = {}, list = (l.entries || []).map(function (e) { return e.srn; }).filter(function (s) { if (!s || seen[s]) return false; seen[s] = 1; return true; });
+    if (!list.length) return '';
+    return '<span class="mo-fmt">' + list.map(function (s) { return '<span class="btn small ghost" data-fmt="' + esc(l.dept + '|' + s) + '">📄 Format' + (list.length > 1 ? ' ' + esc(s) : '') + '</span>'; }).join('') + '</span>';
+  }
+  function openFormat(dept, srn) {
+    S.sheet.open('Making Output Report', '<div class="empty">Loading format…</div>');
+    S.api('m.srnReport', { factory: state.factory, srn: srn, dept: dept }, { quiet: true }).then(function (r) {
+      if (!r.head || r.dept !== dept) { $('#sheet-content').innerHTML = '<div class="empty">No report found for ' + esc(S.shortLine(dept)) + ' · ' + esc(srn) + '</div>'; return; }
+      var html = '<div class="rp-head"><b>' + esc(S.shortLine(dept)) + ' · ' + esc(srn) + '</b></div>' + S.morTable(r, {}) +
+        '<p class="hint" style="margin:6px 0">Light rows = output in the app, waiting for approval / not in the main sheet yet.</p>' +
+        (S.morImage ? '<button class="btn big wa" data-fmtwa="1" style="display:flex;align-items:center;justify-content:center;gap:8px">' + icon('wa') + ' Share image</button>' : '');
+      $('#sheet-content').innerHTML = html;
+      $('#sheet-content').onclick = function (e) {
+        if (e.target.closest('[data-fmtwa]')) S.shareImage('Making Output Report', S.morImage(r), 'Making_' + S.shortLine(dept).replace(/[^A-Za-z0-9-]+/g, '') + '_' + srn + '_' + S.todayStr() + '.png');
+      };
+    }).catch(function (e) { $('#sheet-content').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
   function card(l, gi, li) {
     if (l.opensAt && hmNow() < l.opensAt) return '<div class="mo-card lock early"><span class="b"><span class="nm">' + esc(S.shortLine(l.dept)) + ' ' + shBadge(l.shift) + '</span>' +
       '<span class="s">' + esc(l.attSrn || ((l.srns || [])[0] || {}).srn || 'SRN') + ' · ' + l.mp + ' people · ' + l.hours + ' hrs</span><span class="st">🔒 Output opens at ' + hm12(l.opensAt) + '</span></span><span class="v"><small>locked</small></span></div>';
@@ -69,13 +88,13 @@
         var edit = l.status === 'Submitted', ob = l.ob;
         return '<' + (edit ? 'button type="button" data-wopen="' + i + '"' : 'div') + ' class="mo-card wait' + (edit ? '' : ' lock') + '"><span class="b"><span class="nm">' + esc(S.shortLine(l.dept)) + ' ' + shBadge(l.shift) + '</span><span class="s">' + esc(S.fmtDay(l.date)) + ' · ' + l.entries.map(function (e) { return esc(e.srn); }).join(', ') + ' · ' + l.mp + ' people</span>' +
           (ob ? (ob.state === 'failed' ? '<span class="ob-line bad"><span>⚠ Not saved' + (ob.error ? ' — ' + esc(ob.error) : '') + '</span><span class="btn small" data-resend="' + esc(ob.id) + '">Resend</span> <span class="btn small ghost" data-drop="' + esc(ob.id) + '">Remove</span></span>' : '<span class="ob-line"><span class="ob-spin"></span>Saving…</span>')
-             : '<span class="st" style="color:var(--warn)">' + (l.status === 'Approved' ? 'Approved — going to main sheet' : '⏳ Pending approval · tap to edit') + '</span>') + '</span><span class="v">' + total(l) + '<small>pcs</small></span></' + (edit ? 'button' : 'div') + '>';
+             : '<span class="st" style="color:var(--warn)">' + (l.status === 'Approved' ? 'Approved — going to main sheet' : '⏳ Pending approval · tap to edit') + '</span>' + fmtBtns(l)) + '</span><span class="v">' + total(l) + '<small>pcs</small></span></' + (edit ? 'button' : 'div') + '>';
       }).join('');
     }
     if (O.done.length) {
       var t = 0; O.done.forEach(function (l) { t += total(l); });
       html += '<h2 class="mo-date">Filled today <span>' + t + ' pcs</span></h2>' + O.done.map(function (l) {
-        return '<div class="mo-card done lock"><span class="b"><span class="nm">' + esc(S.shortLine(l.dept)) + ' ' + shBadge(l.shift) + '</span><span class="s">' + l.entries.map(function (e) { return esc(e.srn); }).join(', ') + ' · ' + l.mp + ' people</span>' + (l.status ? '<span class="st">' + esc(statusText(l.status)) + '</span>' : '') + '</span><span class="v">' + total(l) + '<small>pcs</small></span></div>';
+        return '<div class="mo-card done lock"><span class="b"><span class="nm">' + esc(S.shortLine(l.dept)) + ' ' + shBadge(l.shift) + '</span><span class="s">' + l.entries.map(function (e) { return esc(e.srn); }).join(', ') + ' · ' + l.mp + ' people</span>' + (l.status ? '<span class="st">' + esc(statusText(l.status)) + '</span>' : '') + fmtBtns(l) + '</span><span class="v">' + total(l) + '<small>pcs</small></span></div>';
       }).join('');
       html += '<div class="sticky-bottom"><button class="btn big wa" data-wa="1" style="display:flex;align-items:center;justify-content:center;gap:8px">' + icon('wa') + ' Share today\'s output (image)</button></div>';
     }
@@ -215,6 +234,7 @@
   });
   $('#mout-body').addEventListener('click', function (ev) {
     var rs = ev.target.closest('[data-resend]'); if (rs) { S.pd.resend(rs.dataset.resend); toast('Sending again…', ''); return; }
+    var fm = ev.target.closest('[data-fmt]'); if (fm) { ev.preventDefault(); var fp = fm.dataset.fmt.split('|'); openFormat(fp[0], fp[1]); return; }
     var dr = ev.target.closest('[data-drop]'); if (dr) { S.ask('Remove this unsaved output? The line goes back to pending.', { ok: 'Remove', cancel: 'Cancel', danger: true }).then(function (ok) { if (ok) S.pd.drop(dr.dataset.drop); }); return; }
     var b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.view) { O.view = b.dataset.view; if (O.view === 'day') loadDay(); else render(); return; }
