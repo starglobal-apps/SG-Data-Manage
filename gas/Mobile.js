@@ -23,6 +23,27 @@ function mSrns_(L, dept) {
 // Served stale-while-revalidate (m.warm rebuilds it every ~5 min); attSync_ drops a line from it when the app rewrites it.
 var PHONE_FROM = '2026-09-29';   // the phone app's output list starts here (user, 30 Sep 2026)
 var SHEET_ATT_FROM = '2026-12-02';
+// output in the app starts again here (user, 18 Dec 2026): every older pending / waiting output was typed into the main
+// sheets by hand — older days are not listed (Output, Approve), not saved, not approved, not sent (no double rows); the
+// app's own rows of older days do not count in PMS / reports (the sheet has them); their review rows are Closed once
+var OUT_FROM_ = '2026-12-18';
+function closeOldOutput_() {
+  try { if (cfMaster_()) return 0; } catch (e) {}   // the read-only Apps Script copy never writes
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('OUT_CLOSED') === OUT_FROM_) return 0;
+  var n = 0;
+  withLock_(function() {
+    readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {
+      if (str_(r.type) === 'ATT' || !str_(r.date) || str_(r.date) >= OUT_FROM_) return;
+      if (['Draft', 'Submitted', 'Approved', 'Rejected'].indexOf(str_(r.status)) < 0) return;
+      setField_(CFG.TABS.DAY_SUMMARY, r._row, 'status', 'Closed'); n++;
+    });
+    if (n) { invalidateDaily_(CFG.TABS.DAY_SUMMARY); try { invalidateAppAgg_(); } catch (e) {} }
+  });
+  props.setProperty('OUT_CLOSED', OUT_FROM_);
+  try { audit_(null, 'out.closeOld', OUT_FROM_, { closed: n }); } catch (e) {}
+  return n;
+}
 function sheetAttAgg_() {
   var hit = cacheGetBig_('sheet_att3');
   if (hit) return hit;
@@ -188,7 +209,7 @@ function hm12_(hm) { var p = hm.split(':'), h = +p[0]; return (h % 12 || 12) + '
 function nowHm_() { return Utilities.formatDate(new Date(), tz_(), 'HH:mm'); }
 function mOut_(req, user) {
   var factory = str_(req.factory), today = todayStr_();
-  var from = fmtDate_(new Date(new Date().getTime() - 14 * 86400000)); if (from < PHONE_FROM) from = PHONE_FROM;
+  var from = fmtDate_(new Date(new Date().getTime() - 14 * 86400000)); if (from < PHONE_FROM) from = PHONE_FROM; if (from < OUT_FROM_) from = OUT_FROM_;
   var depts = writableDepts_(user, factory).filter(function(d) { return d.cat === 'STITCH'; }), mine = {};
   depts.forEach(function(d) { mine[d.dept] = 1; });
   var inRange = function(r) { var d = str_(r.date); return str_(r.factory) === factory && d >= from && d <= today && mine[str_(r.dept)]; };
@@ -248,6 +269,7 @@ function mOut_(req, user) {
 // ---------- phone: everything the three screens need in ONE call (Attendance of the date · Output · PMS) ----------
 // The phone keeps the reply, switches tabs without loading, and calls this again every 5 min / after a save.
 function mAll_(req, user) {
+  try { closeOldOutput_(); } catch (e) {}   // once: older days' waiting output closed (OUT_FROM_)
   var factory = str_(req.factory), date = str_(req.date) || todayStr_();
   // same user + factory + date and nothing changed since (data version): the reply made last time, at once
   var rk = 'mall:' + [str_(user.user_id), factory, date, dataVer_(), str_(req.b)].join('|');
@@ -604,7 +626,7 @@ function mOutQty_(type, p) { return type === 'ENDLINE' ? num_(p.pass) : num_(p.o
 // Output waiting for the admin: Submitted rows (not attendance) of the factory, last 30 days
 function mReview_(req, user) {
   if (!isAdmin_(user)) return { ok: true, items: [] };
-  var factory = str_(req.factory), since = fmtDate_(new Date(new Date().getTime() - 30 * 86400000));
+  var factory = str_(req.factory), since = fmtDate_(new Date(new Date().getTime() - 30 * 86400000)); if (since < OUT_FROM_) since = OUT_FROM_;
   var L = null, srnsBy = {};
   var items = readDaily_(CFG.TABS.DAY_SUMMARY).filter(function(r) {
     return str_(r.status) === 'Submitted' && str_(r.type) !== 'ATT' && (!factory || str_(r.factory) === factory) && str_(r.date) >= since;
@@ -626,6 +648,8 @@ function mReviewDecide_(req, user) {
   if (!isAdmin_(user)) return fail_('PERM', 'Admin only');
   var ids = Array.isArray(req.ids) ? req.ids.map(str_).filter(String) : [], decision = str_(req.decision), remark = str_(req.remark);
   if (!ids.length) return fail_('IDS', 'Select something');
+  if (decision !== 'reject' && readDaily_(CFG.TABS.DAY_SUMMARY).some(function(r) { return ids.indexOf(str_(r.id)) >= 0 && str_(r.date) < OUT_FROM_; }))
+    return fail_('OLD', 'Output of days before ' + fmtSheetDate_(OUT_FROM_) + ' is already in the main sheet (typed by hand) — not approved again');
   if (decision === 'reject') { if (!remark) return fail_('REMARK', 'Enter the reject reason'); return reviewDecide_({ ids: ids, decision: 'reject', remark: remark }, user); }
   if (decision !== 'approve') return fail_('VAL', 'Approve or reject?');
   // optional reason (output below plan), per row: { id: reason } -> goes to the sheet's Reason column
@@ -861,6 +885,7 @@ function outputReport_(factory, srn, onlyDept, curId) {
 // approval is reopened, the pieces are saved, and the line's day goes to the admin (Submitted).
 function mOutSave_(req, user) {
   var date = str_(req.date), factory = str_(req.factory), dept = str_(req.dept), shift = str_(req.shift) || 'Final';
+  if (date && date < OUT_FROM_) return fail_('OLD', 'Output of days before ' + fmtSheetDate_(OUT_FROM_) + ' is already in the main sheet (typed by hand) — not saved again. Remove this entry.');
   if (date === todayStr_() && shift === 'Final') { var oa = outOpensFor_(date, factory, dept); if (nowHm_() < oa) return fail_('EARLY', 'Today\'s output of this line can be entered from ' + hm12_(oa)); }
   var re = mOutReopen_({ date: date, factory: factory, dept: dept, shift: shift }, user);
   if (!re.ok) return re;

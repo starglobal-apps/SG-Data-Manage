@@ -1334,7 +1334,8 @@ function reviewSend_(req, user) {
   var ids = Array.isArray(req.ids) ? req.ids.map(str_) : [];
   if (!ids.length) return fail_('IDS', 'Kuch select karo');
   var items = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return ids.indexOf(str_(r.id)) >= 0; });
-  var ready = items.filter(function(r) { return str_(r.status) === 'Approved'; });
+  // days before OUT_FROM_ were typed into the main sheets by hand: never written again from the app (no double rows)
+  var ready = items.filter(function(r) { return str_(r.status) === 'Approved' && !(typeof OUT_FROM_ !== 'undefined' && str_(r.date) < OUT_FROM_); });
   var skipped = items.filter(function(r) { return str_(r.status) !== 'Approved'; }).map(function(r) { return str_(r.dept) + ' ' + str_(r.srn) + ': ' + str_(r.status); });
   if (!ready.length) return { ok: false, error: 'NONE', message: 'Koi Approved row nahi', skipped: skipped };
 
@@ -1519,7 +1520,7 @@ function diagAttOT() { return diagFinalTargets('ATT_OT'); }
 // Approved rows that did not reach the main sheet (e.g. the sheet had no empty rows at that moment) are sent again in
 // the background (m.warm). reviewSend_ re-checks every status under the lock, so nothing is written twice.
 function resendApproved_() {
-  var ids = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return str_(r.status) === 'Approved'; }).map(function(r) { return str_(r.id); });
+  var ids = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return str_(r.status) === 'Approved' && str_(r.date) >= OUT_FROM_; }).map(function(r) { return str_(r.id); });
   if (!ids.length) return 0;
   var s = reviewSend_({ ids: ids }, { user_id: 'auto', name: 'auto-send', role: 'Admin' });
   return s && s.ok ? s.sent || 0 : 0;
@@ -2907,6 +2908,27 @@ function mSrns_(L, dept) {
 // Served stale-while-revalidate (m.warm rebuilds it every ~5 min); attSync_ drops a line from it when the app rewrites it.
 var PHONE_FROM = '2026-09-29';   // the phone app's output list starts here (user, 30 Sep 2026)
 var SHEET_ATT_FROM = '2026-12-02';
+// output in the app starts again here (user, 18 Dec 2026): every older pending / waiting output was typed into the main
+// sheets by hand — older days are not listed (Output, Approve), not saved, not approved, not sent (no double rows); the
+// app's own rows of older days do not count in PMS / reports (the sheet has them); their review rows are Closed once
+var OUT_FROM_ = '2026-12-18';
+function closeOldOutput_() {
+  try { if (cfMaster_()) return 0; } catch (e) {}   // the read-only Apps Script copy never writes
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('OUT_CLOSED') === OUT_FROM_) return 0;
+  var n = 0;
+  withLock_(function() {
+    readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {
+      if (str_(r.type) === 'ATT' || !str_(r.date) || str_(r.date) >= OUT_FROM_) return;
+      if (['Draft', 'Submitted', 'Approved', 'Rejected'].indexOf(str_(r.status)) < 0) return;
+      setField_(CFG.TABS.DAY_SUMMARY, r._row, 'status', 'Closed'); n++;
+    });
+    if (n) { invalidateDaily_(CFG.TABS.DAY_SUMMARY); try { invalidateAppAgg_(); } catch (e) {} }
+  });
+  props.setProperty('OUT_CLOSED', OUT_FROM_);
+  try { audit_(null, 'out.closeOld', OUT_FROM_, { closed: n }); } catch (e) {}
+  return n;
+}
 function sheetAttAgg_() {
   var hit = cacheGetBig_('sheet_att3');
   if (hit) return hit;
@@ -3072,7 +3094,7 @@ function hm12_(hm) { var p = hm.split(':'), h = +p[0]; return (h % 12 || 12) + '
 function nowHm_() { return Utilities.formatDate(new Date(), tz_(), 'HH:mm'); }
 function mOut_(req, user) {
   var factory = str_(req.factory), today = todayStr_();
-  var from = fmtDate_(new Date(new Date().getTime() - 14 * 86400000)); if (from < PHONE_FROM) from = PHONE_FROM;
+  var from = fmtDate_(new Date(new Date().getTime() - 14 * 86400000)); if (from < PHONE_FROM) from = PHONE_FROM; if (from < OUT_FROM_) from = OUT_FROM_;
   var depts = writableDepts_(user, factory).filter(function(d) { return d.cat === 'STITCH'; }), mine = {};
   depts.forEach(function(d) { mine[d.dept] = 1; });
   var inRange = function(r) { var d = str_(r.date); return str_(r.factory) === factory && d >= from && d <= today && mine[str_(r.dept)]; };
@@ -3132,6 +3154,7 @@ function mOut_(req, user) {
 // ---------- phone: everything the three screens need in ONE call (Attendance of the date · Output · PMS) ----------
 // The phone keeps the reply, switches tabs without loading, and calls this again every 5 min / after a save.
 function mAll_(req, user) {
+  try { closeOldOutput_(); } catch (e) {}   // once: older days' waiting output closed (OUT_FROM_)
   var factory = str_(req.factory), date = str_(req.date) || todayStr_();
   // same user + factory + date and nothing changed since (data version): the reply made last time, at once
   var rk = 'mall:' + [str_(user.user_id), factory, date, dataVer_(), str_(req.b)].join('|');
@@ -3488,7 +3511,7 @@ function mOutQty_(type, p) { return type === 'ENDLINE' ? num_(p.pass) : num_(p.o
 // Output waiting for the admin: Submitted rows (not attendance) of the factory, last 30 days
 function mReview_(req, user) {
   if (!isAdmin_(user)) return { ok: true, items: [] };
-  var factory = str_(req.factory), since = fmtDate_(new Date(new Date().getTime() - 30 * 86400000));
+  var factory = str_(req.factory), since = fmtDate_(new Date(new Date().getTime() - 30 * 86400000)); if (since < OUT_FROM_) since = OUT_FROM_;
   var L = null, srnsBy = {};
   var items = readDaily_(CFG.TABS.DAY_SUMMARY).filter(function(r) {
     return str_(r.status) === 'Submitted' && str_(r.type) !== 'ATT' && (!factory || str_(r.factory) === factory) && str_(r.date) >= since;
@@ -3510,6 +3533,8 @@ function mReviewDecide_(req, user) {
   if (!isAdmin_(user)) return fail_('PERM', 'Admin only');
   var ids = Array.isArray(req.ids) ? req.ids.map(str_).filter(String) : [], decision = str_(req.decision), remark = str_(req.remark);
   if (!ids.length) return fail_('IDS', 'Select something');
+  if (decision !== 'reject' && readDaily_(CFG.TABS.DAY_SUMMARY).some(function(r) { return ids.indexOf(str_(r.id)) >= 0 && str_(r.date) < OUT_FROM_; }))
+    return fail_('OLD', 'Output of days before ' + fmtSheetDate_(OUT_FROM_) + ' is already in the main sheet (typed by hand) — not approved again');
   if (decision === 'reject') { if (!remark) return fail_('REMARK', 'Enter the reject reason'); return reviewDecide_({ ids: ids, decision: 'reject', remark: remark }, user); }
   if (decision !== 'approve') return fail_('VAL', 'Approve or reject?');
   // optional reason (output below plan), per row: { id: reason } -> goes to the sheet's Reason column
@@ -3745,6 +3770,7 @@ function outputReport_(factory, srn, onlyDept, curId) {
 // approval is reopened, the pieces are saved, and the line's day goes to the admin (Submitted).
 function mOutSave_(req, user) {
   var date = str_(req.date), factory = str_(req.factory), dept = str_(req.dept), shift = str_(req.shift) || 'Final';
+  if (date && date < OUT_FROM_) return fail_('OLD', 'Output of days before ' + fmtSheetDate_(OUT_FROM_) + ' is already in the main sheet (typed by hand) — not saved again. Remove this entry.');
   if (date === todayStr_() && shift === 'Final') { var oa = outOpensFor_(date, factory, dept); if (nowHm_() < oa) return fail_('EARLY', 'Today\'s output of this line can be entered from ' + hm12_(oa)); }
   var re = mOutReopen_({ date: date, factory: factory, dept: dept, shift: shift }, user);
   if (!re.ok) return re;
@@ -4532,6 +4558,7 @@ function appAgg_(excludeKey) {
   var out = { stitched: {}, endChecked: {}, endPass: {}, endPassSrn: {}, packed: {}, keys: {} };
   readTab_(CFG.TABS.HOURLY_LOG).forEach(function(r) {
     if (str_(r.date) < CFG.APP_START_DATE) return;
+    if (str_(r.date) < OUT_FROM_) return;   // older days: the main sheet has them (typed by hand / sent) — the sheet's rows count
     if (excludeKey && hourlyKey_(r) === excludeKey) return;
     var t = str_(r.type), dept = str_(r.dept), srn = str_(r.srn), d = str_(r.date);
     if (t === 'STITCH') { addTo_(out.stitched, k2_(dept, srn), r.qty); out.keys['S|' + k2_(dept, srn) + '|' + d] = 1; }
@@ -6882,7 +6909,7 @@ function summaryAgg_() {
 
 
   return {
-    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","QA_DEF_FIX","QA_FIELD_MAP","QA_FLOOR_FALLBACK","QA_LBL","QA_MODS","QA_NAME_SKIP","QA_QC_ROLE","QA_SHORT_NOTE","QA_T","QA_UPLOAD_ROLES","QA_WINDOW_DAYS","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","inchargeSupOut_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPackDay_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","packPlan_","packSamOf_","packSam_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qaAddTo_","qaApplyChanges_","qaAtt_","qaAuditTpf_","qaBalanceDefects_","qaBestMatch_","qaCanUpload_","qaCheckPart_","qaCheck_","qaCheckerHist_","qaChkSplit_","qaContext_","qaDMY_","qaDefHist_","qaDue_","qaFacOf_","qaFindLine_","qaFixName_","qaFlags_","qaFloorList_","qaFloorWord_","qaHalf_","qaHard_","qaIss_","qaLev_","qaLineFloor_","qaLines_","qaLists_","qaMapFields_","qaMatch_","qaModuleOf_","qaNameKey_","qaNameMatch_","qaNameSim_","qaNameToks_","qaNextWorkDay_","qaNormDate_","qaNormSrn_","qaNum_","qaParseJson_","qaPrompt_","qaQualDone_","qaR2_","qaRebucket_","qaShapePart_","qaShape_","qaShortNote_","qaSlug_","qaSrnNum_","qaStrong_","qaSumRows_","qaTxt_","qaUnsure_","qaUserFloors_","qaVerified_","qaVerifyPrompt_","qaWrite_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","supLines_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
+    names: ["AFTER_SEND_FN","BOSS_NAMES_","CFG","CF_KEY_SHA_","CF_MASTER_MEM_","CF_READ_","DAILY_MEM_","DEFECT_SHEET","EN_RULES_","IMPORT_JOBS","LEDGER_MEMO_","LEDGER_MEMO_ON_","LITE_MEMO_","LOADING_JOB","LOCK_DEPTH_","LOGIN_LOCK_SEC","LOGIN_MAX_FAILS","MASTERS_MEM_","MASTER_PUSH","MASTER_SHEET_NAME","M_SLOT","ONCE_ACTIONS_","OP_ORDER_","OUT_FROM_","PHONE_FROM","PHONE_REQ_","PHYS_HEAD_","PLAN_LAST_","PLAN_LAST_OF_","QA_DEF_FIX","QA_FIELD_MAP","QA_FLOOR_FALLBACK","QA_LBL","QA_MODS","QA_NAME_SKIP","QA_QC_ROLE","QA_SHORT_NOTE","QA_T","QA_UPLOAD_ROLES","QA_WINDOW_DAYS","SHEET_ATT_FROM","SUMMARY_DMY_","SUMMARY_TAB","SWR_KEYS_","SWR_REFRESH_","TARGET_NON_PRODUCTIVE","TR_LUNCH","USERS_MEM_","a1_","addTo_","adminImportNow_","afterSendJob","appAgg_","appAttOrCopy_","appendFinal_","appendRows_","attFloor_","attGate_","attGetAuto_","attGet_","attHours_","attIsMine_","attNames_","attOwners_","attPrev_","attRestoreUndo_","attRestore_","attRoleCounts_","attRowOut_","attSave_","attSend_","attSrnMap_","attStatus_","attSyncDay","attSyncDay_","attSyncMark_","attSync_","attToday_","audit_","auth_","autoFloorOn_","b64u_","batchCtx_","bulletinRead_","bulletinSam_","bulletinSec_","bumpData_","cacheClear_","cacheDelBig_","cacheGetBig_","cachePutBig_","canWrite_","cfMaster_","chainCheck_","cleanDefects_","cleanupSent_","clearAllCaches_","closeOldOutput_","colLetter_","csv_","cutDate_","dataVer_","dateKey_","dayBuild_","daySrnMap_","dayStatus_","daySubmit_","defectsAdd_","defectsList_","defectsMaster_","deleteRowsMany_","deleteRows_","deleteSheetAttRows_","deptCategory_","diagAttOT","diagFinalTargets","diagImportSpeed","doGet","doPost","effHours_","effectiveAttendanceDetail_","effectiveAttendance_","enMsg_","enReply_","ensureHeaders_","eventAdds_","eventHour_","factoryToday_","fail_","fetchAll_","finalRow_","fmtDate_","fmtSheetDate_","getMasters_","getSS_","historyAgg_","historyCheckers_","hm12_","hourGet_","hourSave_","hourlyDay_","hourlyGet_","hourlyKey_","hourlyLcAgg_","hourlyLcFromPlan_","hourlyLcMap_","hourlyLc_","hourlySave_","hourlySlot_","hourlySrnMap_","hourlyTargetOf_","importCutting_","inchargeList_","inchargeMap_","inchargeSupOut_","invalidateAppAgg_","invalidateDaily_","invalidateMasters_","invalidateUsers_","isAdmin_","isBlankRow_","isDateStr_","isLocked_","isManager_","isTrue_","json_","k2_","lastAppAtt_","lcFactorOfP_","lcTs_","ledgerLite_","ledger_","lineAutoFloorNow_","lineAutoFloor_","lineClose_","lineFloorSet_","lineKey_","lineOf_","lineSave_","lineStaffOf_","lineToday_","lineVisible_","loadingAgg_","loadingRows_","login_","mAllBuild_","mAll_","mAttSync_","mAttUpd_","mAtt_","mAutoFloor_","mEvents_","mNowSlot_","mOutDay_","mOutFix_","mOutQty_","mOutRedo_","mOutReopen_","mOutSave_","mOut_","mPackDay_","mPdr_","mPmsFind_","mPmsIn_","mPms_","mReviewDecide_","mReviewEdit_","mReviewReport_","mReview_","mSentRows_","mSetFloor_","mSrnReport_","mSrns_","mTrCreate_","mTrDecide_","mTransfers_","mWarm_","makeToken_","manpowerDelete_","manpowerGet_","manpowerSave_","masterMap_","masterSrn_","mastersRows_","mdCell_","mergeAgg_","migrateSheets","mpAtSlot_","noteLatest_","noteLine_","notifyAdmins_","notifyDay_","notifyFor_","notifyHour_","notifyLineUsers_","notifyLine_","notifyQty_","notifyRecorders_","notifyUsersByName_","notifyUsers_","nowHm_","nowStr_","num_","onOpen","opOf_","ordersActive_","ordersAgg_","ordersRefresh_","otRolesOf_","outOpenAt_","outOpensFor_","outputReport_","packPlan_","packSamOf_","packSam_","padRow_","parseDate_","parseJsonArr_","parseJsonObj_","parseJson_","parseToken_","pdrCutting_","pdrEndline_","pdrFacOk_","pdrPacking_","pdrRows_","physHeadOf_","planAgg_","planDate_","planExtAgg_","planExtMap_","planLcOfSrn_","planLc_","planOfDay_","planOf_","pmsAlerts_","pmsGet_","pmsRow_","pmsRows_","publicUser_","pushStatus_","pushSub_","pushTest_","pushUnsub_","qaAddTo_","qaApplyChanges_","qaAtt_","qaAuditTpf_","qaBalanceDefects_","qaBestMatch_","qaCanUpload_","qaCheckPart_","qaCheck_","qaCheckerHist_","qaChkSplit_","qaContext_","qaDMY_","qaDefHist_","qaDue_","qaFacOf_","qaFindLine_","qaFixName_","qaFlags_","qaFloorList_","qaFloorWord_","qaHalf_","qaHard_","qaIss_","qaLev_","qaLineFloor_","qaLines_","qaLists_","qaMapFields_","qaMatch_","qaModuleOf_","qaNameKey_","qaNameMatch_","qaNameSim_","qaNameToks_","qaNextWorkDay_","qaNormDate_","qaNormSrn_","qaNum_","qaParseJson_","qaPrompt_","qaQualDone_","qaR2_","qaRebucket_","qaShapePart_","qaShape_","qaShortNote_","qaSlug_","qaSrnNum_","qaStrong_","qaSumRows_","qaTxt_","qaUnsure_","qaUserFloors_","qaVerified_","qaVerifyPrompt_","qaWrite_","qualityAgg_","readDaily_","readRecent_","readTab_","rebuildMasterOnly","rebuildWaitingOutput_","renewIfOld_","reportCheck_","reportEndline_","reportLine_","reportPacking_","reportSrn_","reseedMasters","resendApproved_","reviewCount_","reviewDecide_","reviewList_","reviewSend_","rolesAtSlot_","routes_","rowsToObjs_","runAllImport","runDueImport_","samMap_","samOf_","samSecOf_","scheduleAfterSend_","seedMasters_","sentRowsRead_","sentTarget_","setDayStatus_","setField_","setMasterHeaders","setupAppSheets","setupAppSummary","sha256Hex_","shapeJob_","sheetAttAgg_","sheetAttDrop_","sheetAutoFloor_","sheetOf_","shiftHours_","siblings_","slotDef_","slotUpsert_","srcId_","srnOptions_","staffCode_","staffList_","staffRemove_","staffSave_","statusMapShift_","statusMap_","stitchSheetSigs_","stitchSig_","store_","str_","sumCol_","sumDate_","sumFields_","sumFx_","sumNum_","sumRoles_","sumTrim_","sumVal_","sum_","summaryAgg_","supLines_","syncLines_","tab_","targetGet_","targetSamSave_","todayStr_","tokenExp_","tokenSecret_","trHourOf_","trHoursBefore_","trOther_","trTime_","transferCreate_","transferDecide_","typeDef_","typedSamMap_","tz_","unloadingAgg_","userName_","usersList_","usersRecorders_","usersRows_","usersSave_","uuid_","withLock_","withNotify_","writableDepts_","writeMaster_","SOURCE_IDS"],
     get(n) { switch (n) {
       case "AFTER_SEND_FN": return AFTER_SEND_FN;
       case "BOSS_NAMES_": return BOSS_NAMES_;
@@ -6907,6 +6934,7 @@ function summaryAgg_() {
       case "M_SLOT": return M_SLOT;
       case "ONCE_ACTIONS_": return ONCE_ACTIONS_;
       case "OP_ORDER_": return OP_ORDER_;
+      case "OUT_FROM_": return OUT_FROM_;
       case "PHONE_FROM": return PHONE_FROM;
       case "PHONE_REQ_": return PHONE_REQ_;
       case "PHYS_HEAD_": return PHYS_HEAD_;
@@ -6980,6 +7008,7 @@ function summaryAgg_() {
       case "cleanDefects_": return cleanDefects_;
       case "cleanupSent_": return cleanupSent_;
       case "clearAllCaches_": return clearAllCaches_;
+      case "closeOldOutput_": return closeOldOutput_;
       case "colLetter_": return colLetter_;
       case "csv_": return csv_;
       case "cutDate_": return cutDate_;
@@ -7344,6 +7373,7 @@ function summaryAgg_() {
       case "M_SLOT": M_SLOT = v; return true;
       case "ONCE_ACTIONS_": ONCE_ACTIONS_ = v; return true;
       case "OP_ORDER_": OP_ORDER_ = v; return true;
+      case "OUT_FROM_": OUT_FROM_ = v; return true;
       case "PHONE_FROM": PHONE_FROM = v; return true;
       case "PHONE_REQ_": PHONE_REQ_ = v; return true;
       case "PHYS_HEAD_": PHYS_HEAD_ = v; return true;
@@ -7417,6 +7447,7 @@ function summaryAgg_() {
       case "cleanDefects_": cleanDefects_ = v; return true;
       case "cleanupSent_": cleanupSent_ = v; return true;
       case "clearAllCaches_": clearAllCaches_ = v; return true;
+      case "closeOldOutput_": closeOldOutput_ = v; return true;
       case "colLetter_": colLetter_ = v; return true;
       case "csv_": csv_ = v; return true;
       case "cutDate_": cutDate_ = v; return true;
@@ -7759,4 +7790,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:35893,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:113646,Notify.js:10296,Orders.js:12188,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:36107,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:115563,Notify.js:10296,Orders.js:12321,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

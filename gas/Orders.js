@@ -81,6 +81,7 @@ function appAgg_(excludeKey) {
   var out = { stitched: {}, endChecked: {}, endPass: {}, endPassSrn: {}, packed: {}, keys: {} };
   readTab_(CFG.TABS.HOURLY_LOG).forEach(function(r) {
     if (str_(r.date) < CFG.APP_START_DATE) return;
+    if (str_(r.date) < OUT_FROM_) return;   // older days: the main sheet has them (typed by hand / sent) — the sheet's rows count
     if (excludeKey && hourlyKey_(r) === excludeKey) return;
     var t = str_(r.type), dept = str_(r.dept), srn = str_(r.srn), d = str_(r.date);
     if (t === 'STITCH') { addTo_(out.stitched, k2_(dept, srn), r.qty); out.keys['S|' + k2_(dept, srn) + '|' + d] = 1; }

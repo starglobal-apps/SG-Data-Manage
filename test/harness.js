@@ -93,6 +93,7 @@ globalThis.SOURCE_IDS = {}; ['ATT', 'STITCH117', 'PACKING', 'ENDLINE', 'LOADING'
 globalThis.nowHm_ = () => '18:00';   // the tests save today's output after the day (output opens 30 min before the line's work ends)
 // ---------- seed data ----------
 var TODAY = todayStr_();
+OUT_FROM_ = '2000-01-01';   // the 18 Dec 2026 output restart is tested on its own (test 46)
 function seed(ssId, name, rows, maxCols) { var sh = ssById(ssId).getSheetByName(name) || ssById(ssId).insertSheet(name); sh.maxCols = maxCols || 40; rows.forEach((r, i) => { sh.data[i] = r.slice(); }); return sh; }
 seed('APP', 'USERS', [CFG.HEADERS.USERS, ['admin', 'Admin', '1111', 'Admin', '', '', 'TRUE', ''], ['rec1', 'Ravi', '2222', 'Data Collector', '666', 'FAC666-Line 1-SL001,FAC666-Line 2-SL002', 'TRUE', ''], ['rec2', 'Mohan', '3333', 'Data Collector', '666', 'FAC666-Line 3-SL003', 'TRUE', '']]);
 var S = [CFG.HEADERS.MASTERS]; ['FAC666-Line 1-SL001', 'FAC666-Line 2-SL002', 'FAC666-Line 3-SL003'].forEach(d => S.push(['DEPT', d, d, '666', 'STITCH', 'TRUE'])); S.push(['DEPT', 'FAC666-Packing Ground', 'FAC666-Packing Ground', '666', 'PACKING', 'TRUE']);
@@ -796,6 +797,22 @@ check('quality floor: a Ground-floor quality user gets line 1 (Ground) endline, 
 var qmu = call('admin', 'users.save', { name: 'QM Test', pin: '4466', role: 'Quality Manager', factory: '', depts: ['FAC666-Quality First'], tabs: [] });
 var ul45 = call('admin', 'users.list');
 check('a Quality Manager is added with a quality floor; the user form gets the quality floor list', qmu.ok && ul45.users.some(u => u.name === 'QM Test' && u.role === 'Quality Manager' && u.depts[0] === 'FAC666-Quality First') && ul45.qaFloors.indexOf('FAC117-Quality Ground') >= 0, [qmu, ul45.qaFloors]);
+// ========== 46. output restart (OUT_FROM_, user 18 Dec 2026): older days not listed / saved / approved / sent; once closed ==========
+var oldSub = readTab_(CFG.TABS.DAY_SUMMARY).filter(r => str_(r.type) !== 'ATT' && str_(r.date) < TODAY && ['Draft', 'Submitted', 'Approved', 'Rejected'].indexOf(str_(r.status)) >= 0);
+var sentBefore = readTab_(CFG.TABS.DAY_SUMMARY).filter(r => str_(r.status) === 'Sent').length;
+OUT_FROM_ = TODAY; DAILY_MEM_ = {};
+var o46 = call('admin', 'm.all', { factory: '666', date: TODAY });
+DAILY_MEM_ = {};
+var after46 = readTab_(CFG.TABS.DAY_SUMMARY), closed46 = after46.filter(r => str_(r.status) === 'Closed');
+check('older days\' open output review rows are Closed once (attendance rows untouched)', oldSub.length > 0 && oldSub.every(o => after46.some(r => str_(r.id) === str_(o.id) && str_(r.status) === 'Closed')) && !closed46.some(r => str_(r.type) === 'ATT' || str_(r.date) >= TODAY), [oldSub.length, closed46.length]);
+check('Output tab: nothing pending / waiting from before the restart day', o46.out && o46.out.groups.every(g => g.date >= TODAY) && o46.out.waiting.every(l => l.date >= TODAY), o46.out && o46.out.groups.map(g => g.date));
+check('Approve tab: nothing from before the restart day', o46.rev && o46.rev.items.every(i => i.date >= TODAY), o46.rev && o46.rev.items.map(i => i.date));
+var yd46 = fmtDate_(new Date(new Date().getTime() - 86400000)), sv46 = call('rec1', 'm.outSave', { date: yd46, factory: '666', dept: L1, shift: 'Final', srn: 'SRN0620A', output: 50, hours: 8, manpower: 10 });
+check('an output of an older day is refused (already typed in the sheet)', sv46.ok === false && sv46.error === 'OLD', sv46);
+var old46 = oldSub[0], ap46 = old46 ? call('admin', 'm.reviewDecide', { ids: [str_(old46.id)], decision: 'approve' }) : null;
+check('an older day cannot be approved again; the resend never writes older days', ap46 && ap46.ok === false && ap46.error === 'OLD' && gasCall('resendApproved_') === 0 && readTab_(CFG.TABS.DAY_SUMMARY).filter(r => str_(r.status) === 'Sent').length === sentBefore, ap46);
+check('closed once: a second m.all closes nothing more', gasCall('closeOldOutput_') === 0);
+OUT_FROM_ = '2000-01-01';
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

@@ -359,7 +359,8 @@ function reviewSend_(req, user) {
   var ids = Array.isArray(req.ids) ? req.ids.map(str_) : [];
   if (!ids.length) return fail_('IDS', 'Kuch select karo');
   var items = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return ids.indexOf(str_(r.id)) >= 0; });
-  var ready = items.filter(function(r) { return str_(r.status) === 'Approved'; });
+  // days before OUT_FROM_ were typed into the main sheets by hand: never written again from the app (no double rows)
+  var ready = items.filter(function(r) { return str_(r.status) === 'Approved' && !(typeof OUT_FROM_ !== 'undefined' && str_(r.date) < OUT_FROM_); });
   var skipped = items.filter(function(r) { return str_(r.status) !== 'Approved'; }).map(function(r) { return str_(r.dept) + ' ' + str_(r.srn) + ': ' + str_(r.status); });
   if (!ready.length) return { ok: false, error: 'NONE', message: 'Koi Approved row nahi', skipped: skipped };
 
@@ -544,7 +545,7 @@ function diagAttOT() { return diagFinalTargets('ATT_OT'); }
 // Approved rows that did not reach the main sheet (e.g. the sheet had no empty rows at that moment) are sent again in
 // the background (m.warm). reviewSend_ re-checks every status under the lock, so nothing is written twice.
 function resendApproved_() {
-  var ids = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return str_(r.status) === 'Approved'; }).map(function(r) { return str_(r.id); });
+  var ids = readTab_(CFG.TABS.DAY_SUMMARY).filter(function(r) { return str_(r.status) === 'Approved' && str_(r.date) >= OUT_FROM_; }).map(function(r) { return str_(r.id); });
   if (!ids.length) return 0;
   var s = reviewSend_({ ids: ids }, { user_id: 'auto', name: 'auto-send', role: 'Admin' });
   return s && s.ok ? s.sent || 0 : 0;
