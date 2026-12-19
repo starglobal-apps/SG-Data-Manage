@@ -2932,10 +2932,12 @@ function closeOldOutput_() {
 function sheetAttAgg_() {
   var hit = cacheGetBig_('sheet_att3');
   if (hit) return hit;
-  var out = {};
-  try {
-    var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000)); if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
-    ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+  var out = {}, errs = [];
+  var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000)); if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
+  // each sheet on its own (user, 19 Dec 2026): one sheet that cannot be read (OT att) no longer hides the others
+  // (packing typed in karigar att was missing); the error is kept for the server status
+  ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+    try {
       var T = CFG.FINAL_TARGETS[tk], col = {}, c2 = 0, id = srcId_(T.srcKey);
       Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c; if (+c > c2) c2 = +c; });
       // the date column first (light): rows are added at the bottom, so only the rows from the first recent date are read
@@ -2966,9 +2968,10 @@ function sheetAttAgg_() {
         else if (/end\s*line|line\s*qc|final\s*checker/i.test(role)) { o.qcLoose = o.qcLoose || {}; o.qcLoose[role + '|' + hours] = (o.qcLoose[role + '|' + hours] || 0) + n; }
         o.srn = o.srn || str_(g('srn')).toUpperCase(); o.supervisor = o.supervisor || str_(g('supervisor')); o.incharge = o.incharge || str_(g('incharge'));
       });
-    });
-  } catch (e) { return {}; }   // sheet not readable now: the app's own attendance only (not cached, tried again next time)
-  cachePutBig_('sheet_att3', out, 300);
+    } catch (e) { errs.push(tk + ': ' + String(e && e.message || e).slice(0, 200)); }
+  });
+  try { var ec = CacheService.getScriptCache(); if (errs.length) ec.put('sheet_att_err', nowStr_() + ' ' + errs.join(' | '), 21600); else ec.remove('sheet_att_err'); } catch (e2) {}
+  cachePutBig_('sheet_att3', out, errs.length ? 60 : 300);   // a sheet not readable now: tried again within a minute
   return out;
 }
 // a line's latest app attendance before a date (SRN, supervisor, incharge) — for a line typed in the sheet without them
@@ -7792,4 +7795,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:36107,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:115777,Notify.js:10296,Orders.js:12321,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:36107,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:116209,Notify.js:10296,Orders.js:12321,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

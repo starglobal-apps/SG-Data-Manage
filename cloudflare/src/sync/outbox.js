@@ -50,6 +50,14 @@ export function createOutbox({ store, api, log }) {
     return sheetIds[k];
   }
   const read = (id, sheet, r1, c1, r2, c2) => api.get(id, a1(sheet, r1, c1, r2, c2), { render: 'UNFORMATTED_VALUE', dates: 'FORMATTED_STRING' });
+  // the sheet has fewer rows than the write needs (rows moved below somebody's rows, past the end): add rows first
+  // (19 Dec 2026: 'OT att' rows 18335.. exceeded the grid and every OT save after it waited)
+  async function ensureRows(id, sheet, lastRow) {
+    const m = await api.meta(id), t = sheet.trim().toLowerCase(), s = m.sheets.find((x) => x.title === sheet) || m.sheets.find((x) => x.title.trim().toLowerCase() === t);
+    if (!s || !s.rows || s.rows >= lastRow) return;
+    await api.batchUpdate(id, [{ appendDimension: { sheetId: s.sheetId, dimension: 'ROWS', length: lastRow - s.rows + 50 } }]);
+    say('rows added to ' + sheet + ': ' + (lastRow - s.rows + 50));
+  }
 
   // rows written where the app saw empty rows (new rows), or rows changed in place (checked by the whole rows)
   async function doValues(op) {
@@ -76,7 +84,14 @@ export function createOutbox({ store, api, log }) {
       at = found;
       if (at !== op.row) say('found ' + op.sheet + ' rows ' + op.row + ' at ' + at);
     }
-    await api.update(op.ssId, a1(op.sheet, at, op.col, at + n - 1, op.col + w - 1), op.values.map((r) => { const o = []; for (let j = 0; j < w; j++) o.push(r[j] === undefined ? null : r[j]); return o; }), op.input || 'RAW');
+    if (at !== op.row) await ensureRows(op.ssId, op.sheet, at + n - 1);
+    const vals = op.values.map((r) => { const o = []; for (let j = 0; j < w; j++) o.push(r[j] === undefined ? null : r[j]); return o; });
+    try { await api.update(op.ssId, a1(op.sheet, at, op.col, at + n - 1, op.col + w - 1), vals, op.input || 'RAW'); }
+    catch (e) {
+      if (!/exceeds grid limits/i.test(String((e && e.message) || e))) throw e;
+      await ensureRows(op.ssId, op.sheet, at + n - 1);
+      await api.update(op.ssId, a1(op.sheet, at, op.col, at + n - 1, op.col + w - 1), vals, op.input || 'RAW');
+    }
     return { state: 'done', note: at !== op.row ? 'row ' + op.row + ' -> ' + at : '' };
   }
 

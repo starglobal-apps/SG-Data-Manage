@@ -70,6 +70,17 @@ export class AppDO {
         return json({ ok: true, title: m.title, sheets: m.sheets.map((x) => x.title + ' (' + x.rows + 'x' + x.cols + ')'), head });
       }
       if (p === 'outbox') return json(this.core.store.all("SELECT id, at, state, tries, err, substr(op, 1, 160) AS op FROM outbox WHERE state != 'done' ORDER BY id LIMIT 50"));
+      // stuck changes of one main sheet that people already typed by hand (19 Dec 2026: OT att 11-18 Dec, the grid was
+      // full): marked skipped so they are never sent (no double rows); the sheet is then read again from Google.
+      // ?sheet=<name>&before=<ms> — only changes queued before that time
+      if (p === 'outbox-skip') {
+        const sheet = String(u.searchParams.get('sheet') || ''), before = Number(u.searchParams.get('before') || 0);
+        if (!sheet || !before) return json({ ok: false, error: 'sheet and before needed' }, 400);
+        const rows = this.core.store.all("SELECT id, op FROM outbox WHERE state IN ('new', 'retry', 'failed', 'conflict') AND at < ?", before)
+          .filter((r) => { try { return JSON.parse(r.op).sheet === sheet; } catch (e) { return false; } });
+        rows.forEach((r) => this.core.store.run("UPDATE outbox SET state = 'skipped', err = ? WHERE id = ?", 'skipped by admin: already typed in the sheet by hand', r.id));
+        return json({ ok: true, skipped: rows.length, first: rows.length ? rows[0].id : null, last: rows.length ? rows[rows.length - 1].id : null });
+      }
       if (p === 'retry') { this.core.store.run("UPDATE outbox SET state = 'retry' WHERE state IN ('failed', 'conflict')"); await this.flushSoon(); return json(this.core.status()); }
       if (p === 'export') return json({ ok: true, done: await this.core.exportApp() });   // app sheets -> app spreadsheet now
       if (p === 'exportmode') { this.core.store.kvPut('cfg:export', u.searchParams.get('on') === '1' ? 'on' : 'off'); return json({ ok: true, export: this.core.store.kvGet('cfg:export') }); }

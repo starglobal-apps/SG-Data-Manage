@@ -274,7 +274,8 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     const ids = sourceIds(), keyOf = {}; Object.keys(ids).forEach((k) => { keyOf[ids[k]] = k; });
     return {
       app: appId() ? 'set' : 'not set',
-      sheets: sheets.map((s) => ({ src: s.ss === 'APP' ? 'APP' : (keyOf[s.ss] || '?'), sheet: s.name, rows: s.nrows, at: s.at ? new Date(s.at).toISOString() : '' })),
+      sheets: sheets.map((s) => ({ src: s.ss === 'APP' ? 'APP' : (keyOf[s.ss] || '?'), sheet: s.name, rows: s.nrows, maxRows: s.max_rows, at: s.at ? new Date(s.at).toISOString() : '' })),
+      sheetAttErr: store.kvGet('c:sheet_att_err') || '',   // gas sheetAttAgg_: a main attendance sheet that could not be read
       outbox: store.outCount(),
       lastSync: JSON.parse(store.kvGet('sync:last') || 'null'),
       afterSave: JSON.parse(store.kvGet('sync:aftersave') || 'null'),

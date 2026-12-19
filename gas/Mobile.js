@@ -47,10 +47,12 @@ function closeOldOutput_() {
 function sheetAttAgg_() {
   var hit = cacheGetBig_('sheet_att3');
   if (hit) return hit;
-  var out = {};
-  try {
-    var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000)); if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
-    ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+  var out = {}, errs = [];
+  var from = fmtDate_(new Date(new Date().getTime() - 21 * 86400000)); if (from < SHEET_ATT_FROM) from = SHEET_ATT_FROM;
+  // each sheet on its own (user, 19 Dec 2026): one sheet that cannot be read (OT att) no longer hides the others
+  // (packing typed in karigar att was missing); the error is kept for the server status
+  ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+    try {
       var T = CFG.FINAL_TARGETS[tk], col = {}, c2 = 0, id = srcId_(T.srcKey);
       Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c; if (+c > c2) c2 = +c; });
       // the date column first (light): rows are added at the bottom, so only the rows from the first recent date are read
@@ -81,9 +83,10 @@ function sheetAttAgg_() {
         else if (/end\s*line|line\s*qc|final\s*checker/i.test(role)) { o.qcLoose = o.qcLoose || {}; o.qcLoose[role + '|' + hours] = (o.qcLoose[role + '|' + hours] || 0) + n; }
         o.srn = o.srn || str_(g('srn')).toUpperCase(); o.supervisor = o.supervisor || str_(g('supervisor')); o.incharge = o.incharge || str_(g('incharge'));
       });
-    });
-  } catch (e) { return {}; }   // sheet not readable now: the app's own attendance only (not cached, tried again next time)
-  cachePutBig_('sheet_att3', out, 300);
+    } catch (e) { errs.push(tk + ': ' + String(e && e.message || e).slice(0, 200)); }
+  });
+  try { var ec = CacheService.getScriptCache(); if (errs.length) ec.put('sheet_att_err', nowStr_() + ' ' + errs.join(' | '), 21600); else ec.remove('sheet_att_err'); } catch (e2) {}
+  cachePutBig_('sheet_att3', out, errs.length ? 60 : 300);   // a sheet not readable now: tried again within a minute
   return out;
 }
 // a line's latest app attendance before a date (SRN, supervisor, incharge) — for a line typed in the sheet without them

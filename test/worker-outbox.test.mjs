@@ -14,7 +14,7 @@ function fakeGoogle(sheets) {
   Object.keys(sheets).forEach((n) => { const sh = G.ssById('S').insertSheet(n); sh.maxRows = 1000; sh.maxCols = 30; sh.data = sheets[n].map((r) => r.slice()); });
   const busy = () => { calls.n++; if (calls.busy > 0) { calls.busy--; throw new Error('Google Sheets 429: quota'); } };
   const api = {
-    meta: async (id) => { busy(); return { sheets: V.get(id).sheets.map((s) => ({ title: s.properties.title, sheetId: s.properties.sheetId, rows: 1000, cols: 30 })) }; },
+    meta: async (id) => { busy(); return { sheets: V.get(id).sheets.map((s) => ({ title: s.properties.title, sheetId: s.properties.sheetId, rows: s.properties.gridProperties.rowCount, cols: s.properties.gridProperties.columnCount })) }; },
     get: async (id, range) => { busy(); return V.Values.get(id, range, {}).values; },
     update: async (id, range, values) => { busy(); return V.Values.update({ values }, id, range, {}); },
     append: async (id, range, values) => { busy(); return V.Values.append({ values }, id, range, {}); },
@@ -86,6 +86,16 @@ const row = (d, dept, role, n) => ['', '', d, 'FAC666', dept, role, 8, n];
 }
 // 7. cells compared the way Google may show them
 check('cell compare: 8-Dec-2026 = 08/12/2026 = 2026-12-08, "10" = 10, case', cellEq('8-Dec-2026', '08/12/2026') && cellEq('2026-12-08', '8-Dec-2026') && cellEq('10', 10) && cellEq('Operator', 'operator') && !cellEq('L1', 'L2') && !cellEq('', 'x'));
+
+// 8. rows moved below somebody's rows past the end of the sheet: rows are added first (19 Dec 2026: OT att was stuck)
+{
+  const F = fakeGoogle({ att: [H, row('8-Dec-2026', 'L1', 'Operator', 10), row('8-Dec-2026', 'HR', 'Helper', 2)] });
+  F.G.ssById('S').getSheetByName('att').maxRows = 4;
+  const st = memStore([{ kind: 'values', ssId: 'S', sheet: 'att', row: 3, col: 3, values: [['8-Dec-2026', 'FAC666', 'L2', 'Operator', 8, 20], ['8-Dec-2026', 'FAC666', 'L2', 'Helper', 8, 4]], old: [[], []] }]);
+  const logs = [], r = await createOutbox({ store: st, api: F.api, log: (m) => logs.push(m) }).flush();
+  const got = F.rows('att');
+  check('moved past the end of the sheet: rows added, written below the HR row', r.sent[0].state === 'done' && got.length === 5 && got[2][4] === 'HR' && got[3][4] === 'L2' && got[4][5] === 'Helper' && F.G.ssById('S').getSheetByName('att').maxRows >= 5 && logs.some((m) => /rows added/.test(m)), [r, got, logs]);
+}
 
 console.log(RESULTS.join('\n'));
 console.log('\n' + RESULTS.filter((r) => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);
