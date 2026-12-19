@@ -7,7 +7,7 @@
   // Cloudflare Worker in front of Apps Script (cloudflare/): m.all comes from its D1 cache. Empty = call Apps Script directly.
   var WORKER_URL = (window.SG_CONFIG && window.SG_CONFIG.WORKER_URL) || '';
   var VERSION = '2.0';
-  var BUILD = 'v132';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
+  var BUILD = 'v133';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
@@ -501,7 +501,7 @@
     if (att.srns === null) { box.className = ''; box.innerHTML = '<span class="muted" style="font-size:12px">' + tx('SRN aa rahe hain…', 'Loading SRNs…') + '</span>'; return; }
     if (attType() === 'PACKING') {
       box.className = '';
-      SG.srnPicker(box, { list: list, value: att.srn, placeholder: tx('SRN number likho (jaise 596)', 'Type SRN number (e.g. 596)'), onPick: function (v) { att.srn = v; } });
+      SG.srnPicker(box, { list: list, value: att.srn, placeholder: tx('SRN number likho (jaise 596)', 'Type SRN number (e.g. 596)'), onPick: function (v) { att.srn = v; updateAttTarget(); } });
       return;
     }
     if (isMobile()) {
@@ -606,10 +606,22 @@
     var v = mp > 0 ? Math.round(3600 * mp / s.sec * lc) : 0;
     return { v: v, ok: true, sec: s.sec, lc: lc, html: 'Hourly target <b>' + v + ' pcs</b> <small>(3600 × ' + mp + tx(' log', ' productive people') + ' ÷ ' + Math.round(s.sec) + ' s SAM × LC ' + Math.round(lc * 100) + '% · ' + esc(s.by) + ')</small>' };
   }
+  // packing hourly target (user, 19 Dec 2026): 3600 × people of the packing bulletin's roles ÷ the bulletin's total time
+  //   (Packing Bulletin Data of the SRN, else of its first 7 characters) — the same rule as the Packing Output Report plan
+  var PACK_ROLE = function (type) { var t = String(type).toLowerCase(); return t.indexOf('press') > -1 ? 'Press Man' : t.indexOf('thread') > -1 ? 'Thread cutter' : t.indexOf('helper') > -1 ? 'Helper' : t.indexOf('sup') > -1 ? 'Supervisor' : (t.indexOf('check') > -1 || t.indexOf('qc') > -1 || t.indexOf('final') > -1 || t.indexOf('endline') > -1) ? 'Checker' : ''; };
+  function packTarget(srn, roles) {
+    var B = SG.packB || {}, k = String(srn || '').toUpperCase(), s = B[k];
+    if (!s && k) { var alt = Object.keys(B).filter(function (x) { return x.substring(0, 7) === k.substring(0, 7); })[0]; if (alt) s = B[alt]; }
+    if (!s) return { v: 0, noSam: true, html: 'Hourly target: <span class="muted">no packing bulletin for ' + esc(srn || 'SRN') + '</span>' };
+    var tot = 0, ppl = 0;
+    Object.keys(s).forEach(function (type) { var sec = +s[type] || 0; if (!sec) return; tot += sec; var role = PACK_ROLE(type); if (role) ppl += +(roles || {})[role] || 0; });
+    var v = tot > 0 ? Math.round(3600 * ppl / tot) : 0;
+    return { v: v, ok: tot > 0, html: 'Hourly target <b>' + v + ' pcs</b> <small>(3600 × ' + ppl + ' people of the packing bulletin ÷ ' + Math.round(tot) + ' s)</small>' };
+  }
   function updateAttTarget(c) {
     var el = $('#att-target'); if (!el) return;
-    el.hidden = !isMobile() || attType() === 'PACKING' || att.shift !== 'Final';
-    if (!el.hidden) { var roles = {}; collectAttRows().forEach(function (r) { roles[r.role] = (roles[r.role] || 0) + r.count; }); el.innerHTML = hourlyTarget(att.srn, targetMp(roles), att.dept).html; }
+    el.hidden = !isMobile() || att.shift !== 'Final' || (attType() === 'PACKING' && !att.srn);
+    if (!el.hidden) { var roles = {}; collectAttRows().forEach(function (r) { roles[r.role] = (roles[r.role] || 0) + r.count; }); el.innerHTML = attType() === 'PACKING' ? packTarget(att.srn, roles).html : hourlyTarget(att.srn, targetMp(roles), att.dept).html; }
   }
   function updateAttTotals() {
     var c = 0, h = 0;
@@ -924,7 +936,7 @@
     $: $, $$: $$, esc: esc, api: api, toast: toast, busy: busy, pill: pill, icon: icon,
     M: M, isManager: isManager, deptsFor: deptsFor, deptOptions: deptOptions, deptCategory: deptCategory, rolesForDept: rolesForDept, catLabel: catLabel,
     todayStr: todayStr, fmtDay: fmtDay, nowHour: nowHour, isToday: isToday, slots: slots, slotDef: slotDef, slotStart: slotStart,
-    lineCat: lineCat, hourlyType: hourlyType, lockedType: lockedType, remember: remember, recall: recall, isRecorder: isRecorder, isMobile: isMobile, build: BUILD, tx: tx, warm: warm, curTab: function () { return nav.sub ? '' : nav.tab; }, hourlyTarget: hourlyTarget, targetMp: targetMp,
+    lineCat: lineCat, hourlyType: hourlyType, lockedType: lockedType, remember: remember, recall: recall, isRecorder: isRecorder, isMobile: isMobile, build: BUILD, tx: tx, warm: warm, curTab: function () { return nav.sub ? '' : nav.tab; }, hourlyTarget: hourlyTarget, targetMp: targetMp, packTarget: packTarget,
     tab: tab, push: push, back: back, refresh: refresh, home: home, invalidate: invalidate, invalidateAll: invalidateAll, loadToday: loadToday, today: today,
     loadFactory: loadFactory, factoryData: factoryData, shortLine: shortLine, swr: swr, hardRefresh: hardRefresh, clearLocalCaches: clearLocalCaches,
     skipPop: function () { skipPop = true; }, isAdmin: isAdmin, sendToGroup: sendToGroup, waAttendanceText: waAttendanceText, offerGroup: offerGroup,

@@ -3068,9 +3068,11 @@ function mAtt_(req, user) {
     .map(function(r) { return { dept: str_(r.key), cat: str_(r.extra) }; });
   var plan = {}; try { plan = planOfDay_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}   // production plan of the date (learning curve)
   // hourly target on the phone: 3600 × productive people now ÷ SAM seconds × learning curve factor
-  var samB = {}, lcMap = {}; try { samB = bulletinSec_(); } catch (e) {} try { lcMap = hourlyLcMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}
+  var samB = {}, lcMap = {}, packB = {}; try { samB = bulletinSec_(); } catch (e) {}
+  try { var ps = packSam_(); Object.keys(ps).forEach(function(k) { packB[k.toUpperCase()] = ps[k]; }); } catch (e) {}   // packing hourly target: the packing bulletin (seconds per role)
+  try { lcMap = hourlyLcMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}
   var ext = {}; try { ext = planExtMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}   // plan extension days ("Mon (Ext)")
-  return { ok: true, date: date, items: items, lines: pick, wa: wa, sam: typedSamMap_(), samB: samB, lc: lcMap, ext: ext, plan: plan, incoming: tr.incoming, allLines: allLines };
+  return { ok: true, date: date, items: items, lines: pick, wa: wa, sam: typedSamMap_(), samB: samB, packB: packB, lc: lcMap, ext: ext, plan: plan, incoming: tr.incoming, allLines: allLines };
 }
 
 // Phone Output tab: every line / shift (from PHONE_FROM up to today) that has attendance — in the app or typed in the
@@ -7790,4 +7792,4 @@ function summaryAgg_() {
     } return false; },
   };
 }
-export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:36107,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:115563,Notify.js:10296,Orders.js:12321,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";
+export const GAS_FILES = "Api.js:18961,AttSync.js:9274,Attendance.js:17582,Config.js:12806,DayClose.js:36107,Defects.js:2693,HourBatch.js:29893,Hourly.js:23455,Import.js:13308,Lang.js:6228,Migrate.js:3185,Mobile.js:115777,Notify.js:10296,Orders.js:12321,Plan.js:12641,Pms.js:4920,Quality.js:49919,Report.js:13578,Setup.js:6104,Summary.js:13334,Sync.js:9240,Target.js:8426,Util.js:12383";

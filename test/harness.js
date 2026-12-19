@@ -813,6 +813,10 @@ var old46 = oldSub[0], ap46 = old46 ? call('admin', 'm.reviewDecide', { ids: [st
 check('an older day cannot be approved again; the resend never writes older days', ap46 && ap46.ok === false && ap46.error === 'OLD' && gasCall('resendApproved_') === 0 && readTab_(CFG.TABS.DAY_SUMMARY).filter(r => str_(r.status) === 'Sent').length === sentBefore, ap46);
 check('closed once: a second m.all closes nothing more', gasCall('closeOldOutput_') === 0);
 OUT_FROM_ = '2000-01-01';
+// ========== 47. packing hourly target: the attendance reply carries the packing bulletin (seconds per role, SRN upper case) ==========
+cacheDelBig_('pack_sam');
+var at47 = call('admin', 'm.att', { factory: '666', date: TODAY }), pb47 = (at47.packB || {}).SRN0620A || {};
+check('packing bulletin with the attendance: Pressman 20 + Checker 10 + Helper 30 s (= 3600 × 7 people ÷ 60 s = 420 pcs/h)', pb47.Pressman === 20 && pb47.Checker === 10 && pb47.Helper === 30, at47.packB);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

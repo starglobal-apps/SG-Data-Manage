@@ -183,9 +183,11 @@ function mAtt_(req, user) {
     .map(function(r) { return { dept: str_(r.key), cat: str_(r.extra) }; });
   var plan = {}; try { plan = planOfDay_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}   // production plan of the date (learning curve)
   // hourly target on the phone: 3600 × productive people now ÷ SAM seconds × learning curve factor
-  var samB = {}, lcMap = {}; try { samB = bulletinSec_(); } catch (e) {} try { lcMap = hourlyLcMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}
+  var samB = {}, lcMap = {}, packB = {}; try { samB = bulletinSec_(); } catch (e) {}
+  try { var ps = packSam_(); Object.keys(ps).forEach(function(k) { packB[k.toUpperCase()] = ps[k]; }); } catch (e) {}   // packing hourly target: the packing bulletin (seconds per role)
+  try { lcMap = hourlyLcMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}
   var ext = {}; try { ext = planExtMap_(date, depts.map(function(d) { return d.dept; })); } catch (e) {}   // plan extension days ("Mon (Ext)")
-  return { ok: true, date: date, items: items, lines: pick, wa: wa, sam: typedSamMap_(), samB: samB, lc: lcMap, ext: ext, plan: plan, incoming: tr.incoming, allLines: allLines };
+  return { ok: true, date: date, items: items, lines: pick, wa: wa, sam: typedSamMap_(), samB: samB, packB: packB, lc: lcMap, ext: ext, plan: plan, incoming: tr.incoming, allLines: allLines };
 }
 
 // Phone Output tab: every line / shift (from PHONE_FROM up to today) that has attendance — in the app or typed in the

@@ -162,7 +162,7 @@
   var PA = { items: [], lines: [], wa: null, incoming: [], allLines: [] };
   // data comes from the phone store (phone.js): drawn at once, fetched only when missing / old / after a save
   function applyAtt(d) {
-    PA.loading = !!d.loading; PA.items = d.items || []; PA.lines = d.lines || []; S.paLines = PA.lines.map(function (l) { return l.dept; }); PA.wa = d.wa; S.samMap = d.sam || {}; S.samB = d.samB || {}; S.lcMap = d.lc || {}; S.extMap = d.ext || {}; PA.incoming = d.incoming || []; PA.allLines = d.allLines || []; S.allLines = PA.allLines;
+    PA.loading = !!d.loading; PA.items = d.items || []; PA.lines = d.lines || []; S.paLines = PA.lines.map(function (l) { return l.dept; }); PA.wa = d.wa; S.samMap = d.sam || {}; S.samB = d.samB || {}; S.packB = d.packB || {}; S.lcMap = d.lc || {}; S.extMap = d.ext || {}; PA.incoming = d.incoming || []; PA.allLines = d.allLines || []; S.allLines = PA.allLines;
     trBadge(PA.incoming.length);
     renderPhoneAtt();
   }
@@ -218,7 +218,7 @@
     // one card per line: line code + SRN, then manpower · hourly target · recorder; the pencil opens the update actions
     shown.forEach(function (x) {
       var st = x.status || '', lock = st === 'Submitted' || st === 'Approved' || st === 'Sent';
-      var tg = x.srn && x.cat === 'STITCH' ? S.hourlyTarget(x.srn, S.targetMp(x.rolesNow || x.roles), x.dept) : null;   // production people there now
+      var tg = lineTarget(x);   // production people there now
       var tgOt = otTarget(x);
       html += '<div class="chk-line done al-done pl-card"><div class="b">' +
         '<div class="pl-h"><span class="n">' + esc(S.shortLine(x.dept)) + '</span>' + (x.srn ? '<span class="pl-srn">' + esc(x.srn) + '</span>' : '') + (x.srn && (S.extMap || {})[x.dept + '|' + String(x.srn).toUpperCase()] ? '<span class="pl-ext" title="Plan extension">Ext</span>' : '') +
@@ -233,15 +233,22 @@
     if (PA.items.length) html += '<div class="sticky-bottom"><button class="btn big wa" data-wa="Final" style="display:flex;align-items:center;justify-content:center;gap:8px">' + icon('wa') + ' Send attendance to group · ' + PA.items.length + (PA.items.length > 1 ? ' lines' : ' line') + '</button></div>';
     box().innerHTML = html;
   }
+  // a card's hourly target: stitching = SAM rule, packing floor = packing bulletin rule (S.packTarget)
+  function lineTarget(x) {
+    if (!x.srn) return null;
+    if (x.cat === 'STITCH') return S.hourlyTarget(x.srn, S.targetMp(x.rolesNow || x.roles), x.dept);
+    if (x.cat === 'PACKING' && S.packTarget) return S.packTarget(x.srn, x.rolesNow || x.roles);
+    return null;
+  }
   // OT hourly target: the same formula with the OT people (OT attendance of that date), separate from the shift target
   function otTarget(x) {
-    if (!x.ot || x.cat !== 'STITCH' || !x.otRoles) return null;
-    var srn = x.otSrn || x.srn, t = srn ? S.hourlyTarget(srn, S.targetMp(x.otRoles), x.dept) : null;
+    if (!x.ot || (x.cat !== 'STITCH' && x.cat !== 'PACKING') || !x.otRoles) return null;
+    var srn = x.otSrn || x.srn, t = !srn ? null : x.cat === 'PACKING' ? (S.packTarget ? S.packTarget(srn, x.otRoles) : null) : S.hourlyTarget(srn, S.targetMp(x.otRoles), x.dept);
     return t && t.ok ? t : null;
   }
   // pencil on a line card: the update actions as buttons (+ what changed on that line today)
   function actsSheet(x) {
-    var tg = x.srn && x.cat === 'STITCH' ? S.hourlyTarget(x.srn, S.targetMp(x.rolesNow || x.roles), x.dept) : null, ev = evText(x);
+    var tg = lineTarget(x), ev = evText(x);
     var tgOt = otTarget(x);
     var info = [x.fromSheet ? 'Filled in the main sheet' : '', x.status === 'Synced' ? 'In main sheet ✓' : '', ev, tg && tg.ok ? 'Shift hourly target ' + tg.v + ' pcs' : '', x.ot ? 'OT ' + x.ot + ' people' + (tgOt ? ' · OT hourly target ' + tgOt.v + ' pcs' : '') : '', x.night ? 'Night ' + x.night + ' people' : '',
       !x.fromSheet && x.mpNow !== undefined && x.mpNow !== x.count ? 'Manpower now ' + x.mpNow : ''].filter(Boolean);
