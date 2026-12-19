@@ -69,7 +69,11 @@ export class AppDO {
         const head = one ? await g.get(id, "'" + one.replace(/'/g, "''") + "'!A1:AZ4", { render: 'FORMATTED_VALUE' }) : null;
         return json({ ok: true, title: m.title, sheets: m.sheets.map((x) => x.title + ' (' + x.rows + 'x' + x.cols + ')'), head });
       }
-      if (p === 'outbox') return json(this.core.store.all("SELECT id, at, state, tries, err, substr(op, 1, 160) AS op FROM outbox WHERE state != 'done' ORDER BY id LIMIT 50"));
+      // waiting changes, 50 at a time (?from=<id>: after that id); ?sum=1: how many per sheet and state
+      if (p === 'outbox') {
+        if (u.searchParams.get('sum')) { const c = {}; this.core.store.all("SELECT state, op FROM outbox WHERE state NOT IN ('done', 'skipped')").forEach((r) => { let s = '?'; try { s = JSON.parse(r.op).sheet; } catch (e) {} const k = s + ' | ' + r.state; c[k] = (c[k] || 0) + 1; }); return json(c); }
+        return json(this.core.store.all("SELECT id, at, state, tries, err, substr(op, 1, 160) AS op FROM outbox WHERE state != 'done' AND id > ? ORDER BY id LIMIT 50", Number(u.searchParams.get('from') || 0)));
+      }
       // stuck changes of one main sheet that people already typed by hand (19 Dec 2026: OT att 11-18 Dec, the grid was
       // full): marked skipped so they are never sent (no double rows); the sheet is then read again from Google.
       // ?sheet=<name>&before=<ms> — only changes queued before that time
