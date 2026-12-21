@@ -48,6 +48,7 @@ export function createRuntime({ sql, txn, sourceIds, appId, onCommit }) {
     cache,
     names: (ss) => store.names(ss),
     load: (ss, name) => { const got = store.load(ss, name); return got; },
+    size: (ss, name) => { const m = store.meta(ss, name); return m ? { maxRows: m.max_rows, maxCols: m.max_cols, id: m.sid } : null; },
     onLoad: (sh) => { sizes.set(sh, estimate(sh._data)); },
     onChange: (ss, sh, from) => {
       const k = ss + '|' + sh.name, cur = dirty.get(k);

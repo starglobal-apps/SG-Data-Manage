@@ -55,5 +55,17 @@ check('runAllImport column by column = original MASTER DATA (' + G1.APP.getSheet
 check('runAllImport: no READ FAIL, each source dropped from memory after use', !/FAIL/.test(log2) && released.length >= 11, { log2, released });
 check('runAllImport: the original log had no READ FAIL either', !/FAIL/.test(log1), log1);
 
+// ---------- 3. a sheet not read yet: its real size, and rows added to it stay after it is read (21 Dec 2026) ----------
+{
+  const stored = { data: [['h'], ['a'], ['b']], maxRows: 5, maxCols: 3, id: 77 };
+  const G = createGoogle({ tz: 'Asia/Kolkata', names: (ss) => (ss === 'APP' ? ['MASTER DATA'] : []), load: (ss, n) => (ss === 'APP' && n === 'MASTER DATA' ? JSON.parse(JSON.stringify(stored)) : null),
+                           size: (ss, n) => (ss === 'APP' && n === 'MASTER DATA' ? { maxRows: 5, maxCols: 3, id: 77 } : null) });
+  const md = G.APP.getSheetByName('MASTER DATA');
+  const before = md.getMaxRows();
+  md.insertRowsAfter(before, 100);
+  let ok = true; try { G.services.Sheets.Spreadsheets.Values.update({ values: [['x'], ['y']] }, 'APP', "'MASTER DATA'!A50:A51", { valueInputOption: 'RAW' }); } catch (e) { ok = String(e.message); }
+  check('a sheet not read yet: its stored size (5 rows), rows added stay after it is read (105), a write at row 50 works', before === 5 && md.getMaxRows() === 105 && ok === true, { before, after: md.getMaxRows(), ok });
+}
+
 console.log(RESULTS.join('\n'));
 console.log('\n' + RESULTS.filter((r) => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);

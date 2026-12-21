@@ -88,8 +88,11 @@ export function createGoogle(opt = {}) {
   function Sheet(ss, name, meta) {
     this.ss = ss; this.name = name;
     this._data = meta && meta.data ? meta.data : null;
-    this.maxCols = (meta && meta.maxCols) || 30; this.maxRows = (meta && meta.maxRows) || 2000;
-    this.id = (meta && meta.id) || Math.floor(Math.random() * 1e9);
+    // the size of a sheet not read yet comes from the store (it used to be 2000 rows x 30 cols until the rows were
+    // read — rows added to a sheet not read yet were then lost on the read: MASTER DATA could not grow, 21 Dec 2026)
+    const size = !meta && opt.size ? opt.size(ss.id, name) : null;
+    this.maxCols = (meta && meta.maxCols) || (size && size.maxCols) || 30; this.maxRows = (meta && meta.maxRows) || (size && size.maxRows) || 2000;
+    this.id = (meta && meta.id) || (size && size.id) || Math.floor(Math.random() * 1e9);
     this._lazy = !(meta && meta.data);
   }
   Sheet.prototype = {
@@ -112,7 +115,7 @@ export function createGoogle(opt = {}) {
     getLastRow() { const d = this.rows; for (let i = d.length - 1; i >= 0; i--) { const r = d[i]; if (r && r.some((c) => !blank(c))) return i + 1; } return 0; },
     getLastColumn() { let m = 0; this.rows.forEach((r) => { if (!r) return; for (let j = r.length - 1; j >= 0; j--) if (!blank(r[j])) { m = Math.max(m, j + 1); break; } }); return m; },
     getMaxColumns() { return this.maxCols; }, getMaxRows() { return this.maxRows; },
-    insertColumnsAfter(a, n) { this.maxCols += n; this._touch(0); }, insertRowsAfter(a, n) { this.maxRows += n; this._touch(this.rows.length); },
+    insertColumnsAfter(a, n) { void this.rows; this.maxCols += n; this._touch(0); }, insertRowsAfter(a, n) { const len = this.rows.length; this.maxRows += n; this._touch(len); },   // read first: a later read never takes the rows away
     setFrozenRows() {}, clear() { this._data = []; this._touch(0); },
     deleteRow(r) { this.rows.splice(r - 1, 1); this._touch(r - 1); },
     insertColumnBefore(c) { this.rows.forEach((r) => { if (r) r.splice(c - 1, 0, ''); }); this.maxCols++; this._touch(0); },
@@ -240,7 +243,7 @@ export function createGoogle(opt = {}) {
         const ss = ssById(id);
         (body.requests || []).forEach((q) => {
           if (q.appendDimension) {
-            const sh = shById(ss, q.appendDimension.sheetId); sh.maxRows += q.appendDimension.length; sh._touch(sh.rows.length);
+            const sh = shById(ss, q.appendDimension.sheetId), len = sh.rows.length; sh.maxRows += q.appendDimension.length; sh._touch(len);
             if (isExternal(id)) external({ kind: 'appendRows', ssId: id, sheet: sh.name, length: q.appendDimension.length });
             return;
           }
