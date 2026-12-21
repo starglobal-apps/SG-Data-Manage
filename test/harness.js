@@ -817,6 +817,14 @@ OUT_FROM_ = '2000-01-01';
 cacheDelBig_('pack_sam');
 var at47 = call('admin', 'm.att', { factory: '666', date: TODAY }), pb47 = (at47.packB || {}).SRN0620A || {};
 check('packing bulletin with the attendance: Pressman 20 + Checker 10 + Helper 30 s (= 3600 × 7 people ÷ 60 s = 420 pcs/h)', pb47.Pressman === 20 && pb47.Checker === 10 && pb47.Helper === 30, at47.packB);
+// ========== 48. MASTER DATA on the server's timer (importTimed_, user 21 Dec 2026): output typed in the Data sheet shows in PMS ==========
+var pmOf48 = () => ((call('admin', 'm.pms', { factory: '666' }).rows || []).filter(r => r.srn === 'SRN0621A')[0] || {}).stitched;
+var pm48a = pmOf48();
+var D48 = ssById(ATTID).getSheetByName('Data'); while (D48.data.length < 120) D48.data.push([]);   // the import reads the Data sheet from row 100 (as live)
+D48.data.push(['20-Nov-2026', 'Line 3', L3, 'SRN0621A', 'FAC666-Stitching First', 'Final', 10, 8, 77, 'M', 'S']);
+var im48 = gasCall('importTimed_'), pm48b = pmOf48();
+// APP SUMMARY is formulas in Apps Script (not worked out by the fakes): the PMS number is checked on the server (DO) only
+if (DO_MODE) check('timed import: a row typed in the Data sheet is in PMS after it (+77 on SRN0621A)', typeof im48 === 'string' && pm48a !== undefined && pm48b === pm48a + 77, [pm48a, pm48b, im48]);
 // ========== DO mode: what is in SQLite is exactly what the code has in memory (a restarted Durable Object sees the same) ==========
 if (DO_MODE) {
   RT.commit();

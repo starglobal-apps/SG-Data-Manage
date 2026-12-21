@@ -4,7 +4,8 @@
 import { createCore, PRE_SYNC, exportDue } from './do-core.js';
 import { createQa, claudeReader, QA_ACTIONS } from './qa.js';
 
-const SYNC_MIN = 5;
+const SYNC_MIN = 2;     // Google -> here (user 21 Dec 2026: the phone shows new numbers every minute)
+const IMPORT_MIN = 10;  // MASTER DATA built again from the main sheets (PMS, reports)
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 
 export class AppDO {
@@ -32,6 +33,16 @@ export class AppDO {
     })().finally(() => { this.busy = null; this.busyKind = null; });
     return this.busy;
   }
+  // MASTER DATA from the main sheets every IMPORT_MIN (gas importTimed_); what happened is kept for /admin/status
+  importTimed() {
+    const st = this.core.store, last = +(st.kvGet('import:at') || 0);
+    if (Date.now() - last < IMPORT_MIN * 60000) return;
+    st.kvPut('import:at', String(Date.now()));
+    let res;
+    try { res = { at: new Date().toISOString(), log: this.core.runtime().run('importTimed_') }; }
+    catch (e) { res = { at: new Date().toISOString(), error: String((e && e.message) || e).slice(0, 300) }; }
+    st.kvPut('import:last', JSON.stringify(res));
+  }
   // write mode: what the saves changed goes to Google right after the reply; one send at a time, again if asked meanwhile
   flushSoon() {
     if (this.flushing) { this.flushAgain = true; return this.flushing; }
@@ -46,6 +57,7 @@ export class AppDO {
       if (this.core.isWrite()) await this.flushSoon();   // changes that could not be sent yet (Google busy)
       try { this.core.store.kvPurge(); } catch (e) {}   // cache entries past their time
       await this.refresh('all');
+      if (this.core.isWrite()) this.importTimed();
     } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
     // quality photos the AI has not read yet (the object slept, or a reading got stuck) — after the sync, not before it
     try { this.qa.purge(); await this.qa.work(); } catch (e) {}

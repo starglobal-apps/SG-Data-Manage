@@ -1,7 +1,7 @@
 // phone.js — the phone app's data store and its background saves.
 //  · Store: one call (m.all) brings Attendance (of the chosen date), Output and PMS together. Kept in memory and on the
 //    phone (per factory), so switching tabs never loads and the next open shows the last data at once (on a new day
-//    Output / PMS show at once, attendance of the new date comes with the call). Refreshed silently every 2 min while
+//    Output / PMS show at once, attendance of the new date comes with the call). Refreshed silently every minute while
 //    the app is open, on every open / return to the app (copy older than 20 s), after a save, and on the refresh button.
 //  · Outbox: attendance saves (att.save, Update attendance) show as saved at once and go to the server in the background,
 //    one after the other. Each carries an id (rid), so the server never applies the same save twice. A failed one stays
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   var S = window.SG, state = S.state;
-  var EVERY = 2 * 60 * 1000;     // silent refresh while the app is open
+  var EVERY = 60 * 1000;         // silent refresh while the app is open (user 21 Dec 2026: new numbers every minute)
   var REOPEN = 20 * 1000;        // opening / coming back to the app: fresh data if the copy is older than this
   var PD = S.pd = { data: null, key: '', at: 0, p: null, dirty: false };
 
@@ -110,10 +110,10 @@
   PD.pump = pump;
   setTimeout(pump, 2000);   // saves left from last time (app closed while sending) go again — the server skips repeats
 
-  // silent refresh every 5 min while the app is open and visible; and when the phone comes back to the app
+  // silent refresh every minute while the app is open and visible; and when the phone comes back to the app
   setInterval(function () {
     if (document.visibilityState === 'visible' && state.user && S.isMobile() && Date.now() - PD.at >= EVERY - 5000) PD.load(true).catch(function () {});
-  }, 30000);
+  }, 15000);
   document.addEventListener('visibilitychange', function () {
     // back to the app (it may have been in the background for long): fresh data unless it is under REOPEN old
     if (document.visibilityState === 'visible' && state.user && S.isMobile()) { if (PD.stale() || Date.now() - PD.at > REOPEN) PD.load(true).catch(function () {}); pump(); }

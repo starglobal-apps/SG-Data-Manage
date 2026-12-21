@@ -9,6 +9,16 @@ var AFTER_SEND_FN = 'afterSendJob';
 // No triggers (the web app's account has no trigger permission): the import + cleanup is marked as due and runs in the
 // next quiet background call from a phone (m.warm, at most every 3 min while anyone has the app open) — or at once
 // when the admin taps "Import data".
+// MASTER DATA again from the main sheets on the server's timer (Cloudflare, every 10 min; user 21 Dec 2026): PMS and
+// the reports read it, and until now only an app send started the import — output / endline / packing typed in the
+// sheets by hand showed late (MASTER DATA was last built 14 Dec). Only the import + the summary cache here; the app
+// copies are still cleaned after a send (afterSendJob) as before.
+function importTimed_() {
+  var log = String(runAllImport() || '');
+  try { cacheDelBig_('app_summary'); } catch (e) {}
+  bumpData_();
+  return log.slice(0, 400);
+}
 function scheduleAfterSend_() {
   try { PropertiesService.getScriptProperties().setProperty('IMPORT_DUE', String(Date.now())); return true; } catch (e) { return false; }
 }
