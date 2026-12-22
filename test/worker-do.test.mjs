@@ -150,5 +150,18 @@ const r1 = await worker.fetch(new Request('https://w.dev/admin/status?k=wrong'),
 const r2 = await worker.fetch(new Request('https://w.dev/admin/status'), fakeEnv, { waitUntil() {} });
 check('admin routes: wrong / missing key -> 404, the Durable Object is not reached', r1.status === 404 && r2.status === 404 && doHits === 0, [r1.status, r2.status, doHits]);
 
+// ---------- Google copies: a formula's 0 below the data is not data; rows deleted higher up -> the sheet is read whole ----------
+{
+  const name = 'OT att', mk = (n) => ['', '', '8-Dec-2026', '666', 'L' + n, 'OT', 'Operator', 2, n, 2 * n];
+  GOOGLE[ids.ATT].sheets[name] = [['', '', 'Date']].concat(Array.from({ length: 700 }, (_, i) => mk(i + 1)), Array.from({ length: 200 }, () => ['', '', '', '', '', '', '', '', '', 0]));
+  const c2 = createCore({ sql, txn, env, fetchImpl: fakeFetch }); await c2.copy('ATT', [name], true);
+  const n1 = c2.store.meta(ids.ATT, name).nrows;
+  GOOGLE[ids.ATT].sheets[name].splice(701, 1, mk(701));
+  await c2.tailSync(['ATT'], 300, true); const n2 = c2.store.meta(ids.ATT, name).nrows;
+  GOOGLE[ids.ATT].sheets[name].splice(50, 10);   // ten old rows deleted by hand, far above the last 300
+  const t = await c2.tailSync(['ATT'], 300, true), rows = c2.store.load(ids.ATT, name).data.filter((r) => r && r[4]).map((r) => r[4]);
+  check('copy ends at the last real row (not at the formula zeros), new rows are seen, rows deleted higher up too', n1 === 701 && n2 === 702 && rows.length === 691 && new Set(rows).size === 691 && !rows.includes('L55') && t.some((x) => /whole changed/.test(x)), [n1, n2, rows.length, t]);
+}
+
 console.log(RESULTS.join('\n'));
 console.log('\n' + RESULTS.filter((r) => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);

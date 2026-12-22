@@ -86,11 +86,18 @@
   PD.pending = function (date) { return PD.outbox().filter(function (x) { return x.date === date; }); };
   PD.drop = function (id) { obSave(PD.outbox().filter(function (x) { return x.id !== id || x.id === sending; })); PD.render(); };
   PD.resend = function (id) {
-    var list = PD.outbox(); list.forEach(function (x) { if (x.id === id) { x.state = 'sending'; x.error = ''; } }); obSave(list); PD.render(); pump();
+    var list = PD.outbox(); list.forEach(function (x) { if (x.id === id) { x.state = 'sending'; x.error = ''; x.next = 0; x.tries = 0; } }); obSave(list); PD.render(); pump();
   };
+  var WAIT_CODES = { BUSY: 1, MOVED: 1 };
   function pump() {
     if (sending || !state.user) return;
-    var it = PD.outbox().filter(function (x) { return x.state === 'sending'; })[0];
+    // the oldest one that is due; a line's saves keep their order (a waiting one holds back the later ones of that line)
+    var held = {}, it = PD.outbox().filter(function (x) {
+      if (x.state !== 'sending') return false;
+      var k = x.date + '|' + x.dept; if (held[k]) return false;
+      if (x.next && x.next > Date.now()) { held[k] = 1; return false; }
+      return true;
+    })[0];
     if (!it) return;
     sending = it.id;
     S.api(it.action, Object.assign({}, it.payload, { rid: it.id }), { quiet: true, silent: true, noQueue: true })
@@ -103,11 +110,21 @@
         PD.load(true).catch(function () {}); pump();
       })
       .catch(function (e) {
-        var list = PD.outbox(); list.forEach(function (x) { if (x.id === it.id) { x.state = 'failed'; x.error = e.message || 'Not saved'; } });
+        // no internet / server busy: not a refusal — the save stays and goes again by itself (5 s, 10 s ... once a minute)
+        // until it is in; only a real refusal (wrong value, already approved ...) waits for the person (Resend / Remove)
+        var wait = !e.code || WAIT_CODES[e.code] || (e.code === 'SERVER' && (it.tries || 0) < 3);
+        var list = PD.outbox(); list.forEach(function (x) {
+          if (x.id !== it.id) return;
+          x.error = e.message || 'Not saved';
+          if (wait) { x.tries = (x.tries || 0) + 1; x.next = Date.now() + Math.min(60000, 5000 * Math.pow(2, x.tries - 1)); }
+          else x.state = 'failed';
+        });
         obSave(list); sending = null; PD.render(); pump();
       });
   }
   PD.pump = pump;
+  setInterval(pump, 5000);   // the ones waiting for the internet / the server
+  window.addEventListener('online', function () { var l = PD.outbox(); l.forEach(function (x) { x.next = 0; }); obSave(l); pump(); });
   setTimeout(pump, 2000);   // saves left from last time (app closed while sending) go again — the server skips repeats
 
   // silent refresh every minute while the app is open and visible; and when the phone comes back to the app

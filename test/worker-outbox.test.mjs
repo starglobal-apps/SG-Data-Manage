@@ -108,5 +108,30 @@ check('cell compare: 8-Dec-2026 = 08/12/2026 = 2026-12-08, "10" = 10, case', cel
   check('a sheet stuck on its first change: the other sheet\'s change behind 45 of them is still sent', marks[46] === 'done' && F.rows('att')[1][4] === 'L9' && marks[1] === 'retry' && !marks[2], [marks[46], marks[1], marks[2], r.sent.length]);
 }
 
+// 10. OT att (22 Dec 2026): a formula column shows 0 on every empty row to the end of the sheet -> written right under the
+// last real row (it went 213 rows lower), and the answer lost after the write -> sent again, but not written twice
+{
+  const F = fakeGoogle({ ot: [H, row('8-Dec-2026', 'L1', 'Operator', 10)] }), sh = F.G.ssById('S').getSheetByName('ot');
+  sh.maxRows = 60; for (let i = 0; i < 60; i++) { sh.data[i] = sh.data[i] || []; sh.data[i][9] = i ? 0 : 'total'; }
+  const op = { kind: 'values', ssId: 'S', sheet: 'ot', row: 40, col: 3, values: [['8-Dec-2026', 'FAC666', 'L2', 'Operator', 8, 20, null, null, 'x'], ['8-Dec-2026', 'FAC666', 'L2', 'Helper', 8, 4, null, null, 'x']], old: [[], []], full: [['', '', '', '', '', '', '', '', '', 0], ['', '', '', '', '', '', '', '', '', 0]] };
+  const st = memStore([op]), up = F.api.update; let lost = 1;
+  F.api.update = async (...a) => { const r = await up(...a); if (lost-- > 0) throw new Error('Network connection lost'); return r; };
+  const ob = createOutbox({ store: st, api: F.api }); await ob.flush(); const s1 = st.marks[1]; await ob.flush();
+  const at = sh.rows.map((r, i) => ((r || [])[4] === 'L2' ? i + 1 : 0)).filter(Boolean);
+  check('formula 0 down to the end: written at row 3 (no gap); sent again after a lost answer: still once', s1 === 'retry' && st.marks[1] === 'done' && at.join() === '3,4', [s1, st.marks, at]);
+}
+// 11. one line's attendance as one change: the old rows out, the new in; cut off half way and sent again -> the same rows;
+// two saves waiting -> only the newest is written; the other shift and other lines stay
+{
+  const HO = ['', '', 'Date', 'Location', 'Line', 'OT', 'role', 'hours', 'count'], r = (dept, ot, role, n) => ['', '', '8-Dec-2026', '666', dept, ot, role, 2, n];
+  const F = fakeGoogle({ ot: [HO, r('L1', 'OT', 'Operator', 5), r('L1', 'Night', 'Operator', 6), r('L2', 'OT', 'Operator', 7), r('L1', 'OT', 'Helper', 1)] });
+  const M = { date: '2026-12-08', dept: 'L1', night: false, cDate: 3, cDept: 5, cOt: 6 }, line = (n) => ({ kind: 'line', ssId: 'S', sheet: 'ot', match: M, col: 3, input: 'USER_ENTERED', values: [['8-Dec-2026', '666', 'L1', 'OT', 'Operator', 2, n]] });
+  const st = memStore([line(8), line(9)]), bu = F.api.batchUpdate; let lost = 1;
+  F.api.batchUpdate = async (...a) => { if (lost-- > 0) throw new Error('Google Sheets 500'); return bu(...a); };
+  const ob = createOutbox({ store: st, api: F.api }); await ob.flush(); const mid = F.rows('ot').length; await ob.flush();
+  const got = F.rows('ot').slice(1).map((x) => x[4] + x[5] + x[6] + x[8]).join();
+  check('line change: cut off between writing and deleting, sent again -> the line is there once, others untouched', mid === 6 && got === 'L1NightOperator6,L2OTOperator7,L1OTOperator9' && st.marks[1] === 'done' && st.marks[2] === 'done', [mid, got, st.marks]);
+}
+
 console.log(RESULTS.join('\n'));
 console.log('\n' + RESULTS.filter((r) => r.startsWith('FAIL')).length + ' FAIL / ' + RESULTS.length);

@@ -4,9 +4,9 @@
 //   copy(src)            first full copy of a spreadsheet's sheets from Google into the store
 //   status()             what is in the store: sheets, rows, outbox
 import { createRuntime } from './gas/runtime.js';
-import { createStore } from './gas/store.js';
+import { createStore, CHUNK } from './gas/store.js';
 import { createSheetsApi, colLetter, a1 } from './google/sheets-api.js';
-import { createOutbox } from './sync/outbox.js';
+import { createOutbox, emptyRow, cellEq } from './sync/outbox.js';
 
 // sheets of each source spreadsheet the gas code reads (gas/Import.js IMPORT_JOBS, CFG.FINAL_TARGETS, Target.js, Defects.js)
 export const SOURCE_SHEETS = {
@@ -72,7 +72,25 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     store.all("SELECT op FROM outbox WHERE state IN ('new', 'retry')").forEach((r) => { try { const o = JSON.parse(r.op); k[o.ssId + '|' + o.sheet] = 1; } catch (e) {} });
     return k;
   }
+  // the rows Google gives, without the empty ones at the end — a formula's 0 on empty rows is not data (OT att, column J:
+  // the copy went down to the last row of the sheet, so "the last 300 rows" were all empty ones; 22 Dec 2026)
+  function trimEnd(rows) { let n = rows.length; while (n > 0 && emptyRow(rows[n - 1])) n--; return n === rows.length ? rows : rows.slice(0, n); }
+  // a save made while Google was being read: what was read is older than the save, that sheet waits for the next round
+  const opMark = () => (store.all('SELECT MAX(id) AS m FROM outbox')[0] || {}).m || 0;
+  function savedSince(mark) {
+    const k = pendingKeys();
+    store.all('SELECT op FROM outbox WHERE id > ?', mark).forEach((r) => { try { const o = JSON.parse(r.op); k[o.ssId + '|' + o.sheet] = 1; } catch (e) {} });
+    return k;
+  }
+  // sources that changed in Google since the last look: the gas numbers worked out from them are made again (srcChanged_)
+  const changedSrc = new Set();
+  function drainChanged() {
+    const l = [...changedSrc]; changedSrc.clear();
+    if (l.length) { try { runtime().run('srcChanged_', l); } catch (e) {} }
+    return l;
+  }
   function runtime() {
+    if (rt && rt.state.broken) rt = null;   // a call could not be stored: start again from what is stored
     if (!rt) {
       rt = createRuntime({ sql, txn, sourceIds: sourceIds(), appId: 'APP', onCommit });
       // APP SUMMARY (overrides.js summaryAgg_): "01/10/2026" is month first only in a US-locale app spreadsheet
@@ -116,7 +134,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     const pend = pendingKeys();
     const want = (isApp ? APP_SHEETS : SOURCE_SHEETS[src] || []).filter((n) => (!only || only.indexOf(n) >= 0) && !pend[id + '|' + n]);
     if (!want.length) return { src, sheets: [], changed: false, skipped: 'changes waiting to be sent' };
-    const m = await metaOf(id, freshMeta), done = [];
+    const mark = opMark(), m = await metaOf(id, freshMeta), done = [];
     let anyChange = false;
     const list = [];
     for (const name of want) {
@@ -136,13 +154,14 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       } else {
         all = await g.batchGet(id, list.map((x) => x.range), { render: 'UNFORMATTED_VALUE', dates: DATES_AS[src] || 'FORMATTED_STRING' });
       }
-      const sid = isApp ? 'APP' : id;
+      const sid = isApp ? 'APP' : id, busy = isApp ? {} : savedSince(mark);
       list.forEach((x, i) => {
-        const rows = all[i] || [];
+        if (busy[id + '|' + x.name]) { done.push({ sheet: x.name, skipped: 'saved meanwhile' }); all[i] = null; return; }
+        const rows = isApp ? all[i] || [] : trimEnd(all[i] || []);
         let changed = 0;
         txn(() => { changed = store.replaceRows(sid, x.name, rows, { maxRows: x.sp.rows, maxCols: x.sp.cols, sid: x.sp.sheetId, ord: x.sp.index }); });
         if (changed) {
-          anyChange = true;
+          anyChange = true; if (!isApp) changedSrc.add(src);
           // a source sheet changed: only that sheet is read again by the code (its caches stay, refreshed on their own
           // time like in Apps Script) — dropping everything made the next screen build every cache again (~15 s)
           if (rt && !isApp) { const sh = rt.GG.ssById(sid).getSheetByName(x.name); if (sh && sh._data) rt.GG.unload(sh); }
@@ -203,7 +222,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
     for (const src of srcs) {
       const id = ids[src]; if (!id) continue;
       if (!force && tailAt[src] && Date.now() - tailAt[src] < 5000) continue;   // just read
-      const m = await metaOf(id), list = [];
+      const mark = opMark(), m = await metaOf(id), list = [];
       for (const name of SOURCE_SHEETS[src] || []) {
         if (pend[id + '|' + name]) continue;
         const sp = findSheet(m.sheets, name), cur = store.meta(id, name); if (!sp || !cur) continue;
@@ -213,11 +232,23 @@ export function createCore({ sql, txn, env, fetchImpl }) {
       if (!list.length) continue;
       const got = await g.batchGet(id, list.map((x) => x.range), { render: 'UNFORMATTED_VALUE', dates: DATES_AS[src] || 'FORMATTED_STRING' });
       tailAt[src] = Date.now();
+      const busy = savedSince(mark), whole = [];
       list.forEach((x, i) => {
-        let w = 0; txn(() => { w = store.replaceFrom(id, x.name, x.from0, got[i] || [], { maxRows: x.sp.rows, maxCols: x.sp.cols }); });
+        if (busy[id + '|' + x.name]) { out.push(src + '/' + x.name + ' saved meanwhile'); return; }
+        const rows = trimEnd(got[i] || []);
+        // nothing left there: many rows were deleted (or the copy went too far down) — that sheet is read whole
+        if (!rows.length && x.from0 > 0) { whole.push(x.name); return; }
+        // the first row read is not the one kept there: rows were added / deleted higher up, everything moved
+        if (x.from0 > 0) {
+          const was = (store.chunkRows(id, x.name, Math.floor(x.from0 / CHUNK)) || [])[x.from0 % CHUNK] || [], now = rows[0] || [];
+          for (let c = Math.max(was.length, now.length) - 1; c >= 0; c--) if (!cellEq(was[c], now[c])) { whole.push(x.name); return; }
+        }
+        let w = 0; txn(() => { w = store.replaceFrom(id, x.name, x.from0, rows, { maxRows: x.sp.rows, maxCols: x.sp.cols }); });
+        if (w) changedSrc.add(src);
         if (w && rt) { const sh = rt.GG.ssById(id).getSheetByName(x.name); if (sh && sh._data) rt.GG.unload(sh); }
         out.push(src + '/' + x.name + (w ? ' changed' : ''));
       });
+      if (whole.length) { const r = await copy(src, whole); r.sheets.forEach((s) => out.push(src + '/' + s.sheet + ' whole' + (s.changed ? ' changed' : ''))); }
     }
     return out;
   }
@@ -259,7 +290,7 @@ export function createCore({ sql, txn, env, fetchImpl }) {
   // a phone call in write mode: the sheets this save may write read again first (others may have typed rows there)
   async function preSync(action) {
     const srcs = PRE_SYNC[action]; if (!srcs) return [];
-    try { return await tailSync(srcs, 300); } catch (e) { return ['presync ' + e.message]; }
+    try { const r = await tailSync(srcs, 300); drainChanged(); return r; } catch (e) { return ['presync ' + e.message]; }
   }
   function setMode(m) {
     if (m !== 'write' && m !== 'read') throw new Error('mode: write | read');
@@ -366,5 +397,5 @@ export function createCore({ sql, txn, env, fetchImpl }) {
 
   function setApp(id) { if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id))) throw new Error('Bad spreadsheet id'); store.kvPut('cfg:app_sheet_id', id); return { ok: true }; }
 
-  return { store, runtime, dropRuntime, isWrite, setMode, tailSync, exportApp, flushAll, preSync, pendingKeys, check, copy, refreshAll, refreshAfterSave, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
+  return { store, runtime, dropRuntime, drainChanged, isWrite, setMode, tailSync, exportApp, flushAll, preSync, pendingKeys, check, copy, refreshAll, refreshAfterSave, status, setApp, setProp, shadow, shadowReport, tryAll, compareAll, sheetsApi };
 }

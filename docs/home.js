@@ -194,7 +194,7 @@
   function obLine(it) {
     var what = it.kind === 'att' && it.payload.rows && !it.payload.rows.length ? (it.label === 'Line change' ? 'Line change' : 'Cancel') : it.label || 'Attendance';
     if (it.state === 'failed') return '<div class="ob-line bad"><span>⚠ ' + esc(what) + ' not saved' + (it.error ? ' — ' + esc(it.error) : '') + '</span><span class="ob-btns">' + (it.kind === 'tr' || it.kind === 'trd' ? '<button class="btn small ghost" data-drop="' + esc(it.id) + '">Remove</button>' : '') + '<button class="btn small" data-resend="' + esc(it.id) + '">Resend</button></span></div>';
-    return '<div class="ob-line"><span class="ob-spin"></span>' + esc(what) + ' — saving…</div>';
+    return '<div class="ob-line"><span class="ob-spin"></span>' + esc(what) + (it.tries ? ' — waiting for the server, sent again by itself' : ' — saving…') + '</div>';
   }
   // a person's name without the staff code in front ("SG02483-Jeetu Goswami" -> "Jeetu Goswami")
   function nm(v) { return String(v || '').replace(/^[A-Z]{1,4}\d{3,}\s*-\s*/i, '').trim(); }

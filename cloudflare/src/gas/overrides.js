@@ -5,6 +5,12 @@
 // runAllImport (gas/Import.js): the same MASTER DATA, but one column at a time. The original reads every source sheet
 // at once (~112 MB with the real data); the Durable Object has 128 MB in all. Each source sheet is read, put in its
 // MASTER DATA column, and dropped from memory before the next one.
+// AttSync.js replaceLine_: on the server the line's rewrite goes to Google as one change (runtime.js asOne -> outbox 'line')
+function replaceLine_(T, dateIso, dept, shift, fn) {
+  if (!__HOOKS.asOne) return fn();
+  var c = {}; Object.keys(T.cols).forEach(function(k) { c[T.cols[k]] = +k; });
+  return __HOOKS.asOne({ ssId: srcId_(T.srcKey), sheet: T.sheet, match: { date: dateIso, dept: dept, night: c.otType ? shift === 'Night' : false, cDate: c.date, cDept: c.dept, cOt: c.otType || 0 } }, fn);
+}
 function runAllImport() {
   var t0 = new Date().getTime();
   var ss = SpreadsheetApp.getActiveSpreadsheet();

@@ -21,10 +21,13 @@ function attSync_(date, factory, dept, shift, user, isUpdate) {
                         { rows: eff, supervisor: nm.supervisor, incharge: nm.incharge, srn: srnRow ? str_(srnRow.srn) : '' });
     var T = CFG.FINAL_TARGETS[fin.target], res = {};
     withLock_(function() {
-      var old = {}, n = deleteSheetAttRows_(T, date, dept, old, shift);
-      var keep = isUpdate || (shift !== 'Final' && n > 0);
-      fin.rows.forEach(function(row) { row.status = keep ? (old.byRole[str_(row.role)] || old.any || '') : ''; });
-      if (fin.rows.length) appendFinal_(T, fin.rows);
+      var old = {}, n = 0;
+      replaceLine_(T, date, dept, shift, function() {
+        n = deleteSheetAttRows_(T, date, dept, old, shift);
+        var keep = isUpdate || (shift !== 'Final' && n > 0);
+        fin.rows.forEach(function(row) { row.status = keep ? (old.byRole[str_(row.role)] || old.any || '') : ''; });
+        if (fin.rows.length) appendFinal_(T, fin.rows);
+      });
       attSyncMark_(date, factory, dept, shift, eff, user);
       try { sheetAttDrop_(date, dept, shift); } catch (e) {}   // the app's rows are the line now (or it was removed)
       res = { ok: true, rows: fin.rows.length, removed: n, target: fin.target };
@@ -36,6 +39,10 @@ function attSync_(date, factory, dept, shift, user, isUpdate) {
     return { ok: false, message: 'Main sheet me nahi gaya: ' + (e && e.message || e) };
   }
 }
+
+// A line's rows of a date in a main attendance sheet, old out + new in. On the server (cloudflare overrides.js) the two are
+// sent to Google as ONE change, so a line can never be there twice or half (22 Dec 2026, user: no double attendance).
+function replaceLine_(T, dateIso, dept, shift, fn) { return fn(); }
 
 // one DAY_SUMMARY row per date/factory/dept/shift with status 'Synced' (replaces any older ATT row of that key)
 function attSyncMark_(date, factory, dept, shift, eff, user) {

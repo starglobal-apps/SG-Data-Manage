@@ -71,6 +71,34 @@ async function sha(text) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// saves the server applies only once per request id (gas/Api.js ONCE_ACTIONS_): safe to send again
+const ONCE_ACTIONS = new Set(['att.save', 'm.attUpd', 'm.attSync', 'm.outSave', 'm.trCreate', 'm.trDecide']);
+/** The switches kept in D1. D1 not answering: the last ones read; none read yet: the app lives in the Durable Object. */
+let lastFlags = null;
+async function flagsOf(env) {
+  if (!env.APP) return {};
+  try {
+    const f = {};
+    (await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('serve_do', 'write_do')").all()).results.forEach((r) => { f[r.k] = Number(r.v); });
+    return (lastFlags = f);
+  } catch (e) { return lastFlags || { serve_do: 1, write_do: 1 }; }
+}
+/** One call to the Durable Object. A short failure (restart after an update, busy) is tried again — only calls that are
+ *  safe to repeat: reads, and saves with a request id (the server applies those once). */
+async function askDo(stub, bodyText, safe) {
+  let err;
+  for (let i = 0; i < 3; i++) {
+    if (i) await sleep(400 * i * i);
+    try {
+      const r = await stub().fetch('https://do/internal/api', { method: 'POST', body: bodyText });
+      const t = await r.text();
+      if (r.ok && t.charAt(0) === '{') return t;
+      throw new Error('server ' + r.status);
+    } catch (e) { err = e; if (!safe && !(e && e.retryable)) break; }
+  }
+  throw err;
+}
+
 /** Sends the request body to Apps Script and returns its JSON text. */
 async function upstream(env, bodyText) {
   const r = await fetch(env.APPS_SCRIPT_URL, {
@@ -388,12 +416,11 @@ export default {
     if (!action) return errorReply('Bad request', 'BAD_JSON');
 
     try {
-      await ensureSchema(env.DB);
+      await ensureSchema(env.DB).catch((e) => { if (!env.APP) throw e; });   // D1 only counts and holds notifications now
       const doStub = () => env.APP.get(env.APP.idFromName('main'), { locationHint: 'apac' });
-      const flags = {};
-      if (env.APP) (await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('serve_do', 'write_do')").all().catch(() => ({ results: [] }))).results.forEach((r) => { flags[r.k] = Number(r.v); });
+      const flags = await flagsOf(env);
       const serveDo = !!flags.serve_do, writeDo = !!flags.write_do;
-      const count = (k) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1').bind(k).run().catch(() => {});
+      const count = async (k) => { try { await env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1').bind(k).run(); } catch (e) {} };
       // m.all from the Durable Object copy (no Apps Script wait); anything wrong there -> the old way below
       if (action === CACHED_ACTION && req && serveDo && !writeDo) {
         try {
@@ -408,18 +435,17 @@ export default {
       if (action === 'ping') return reply(JSON.stringify({ ok: true, app: 'SG Data API', via: 'worker', time: new Date().toISOString() }), { 'X-Cache': 'BYPASS' });
       if (action === 'push.key') return reply(JSON.stringify({ ok: true, key: (await vapidKeys(env.DB)).pub }), { 'X-Cache': 'BYPASS' });
 
-      // after the switch (write_do): every call is answered by the Durable Object; Apps Script only reads, as a fallback
+      // after the switch (write_do): every call is answered by the Durable Object, never by Apps Script — its spreadsheet
+      // stopped on 11 Dec 2026, so its answer would be old numbers (22 Dec: the phone keeps its last data instead)
       let text;
       if (writeDo) {
+        const reading = READ_ACTIONS.has(action);
         try {
-          const r = await doStub().fetch('https://do/internal/api', { method: 'POST', body: bodyText });
-          text = await r.text();
-          if (!r.ok || text.charAt(0) !== '{') throw new Error('server ' + r.status);
+          text = await askDo(doStub, bodyText, reading || (ONCE_ACTIONS.has(action) && /"rid"\s*:\s*"/.test(bodyText)));
           ctx.waitUntil(count('do_served'));
         } catch (e) {
           ctx.waitUntil(count('do_fallback'));
-          if (!READ_ACTIONS.has(action) || action === 'm.warm') return errorReply('The server is busy — your entry is kept on the phone, try again in a minute', 'BUSY');
-          text = await upstream(env, bodyText);
+          return errorReply(reading ? 'The server is busy — trying again in a moment' : 'The server is busy — your entry is kept on the phone and sent again', 'BUSY');
         }
       } else text = await upstream(env, bodyText);
       if (req && (action === 'push.sub' || action === 'push.unsub')) {

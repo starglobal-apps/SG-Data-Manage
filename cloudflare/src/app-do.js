@@ -57,7 +57,7 @@ export class AppDO {
       if (this.core.isWrite()) await this.flushSoon();   // changes that could not be sent yet (Google busy)
       try { this.core.store.kvPurge(); } catch (e) {}   // cache entries past their time
       await this.refresh('all');
-      if (this.core.isWrite()) this.importTimed();
+      if (this.core.isWrite()) { this.core.drainChanged(); this.importTimed(); }
     } finally { await this.state.storage.setAlarm(Date.now() + SYNC_MIN * 60000); }
     // quality photos the AI has not read yet (the object slept, or a reading got stuck) — after the sync, not before it
     try { this.qa.purge(); await this.qa.work(); } catch (e) {}
@@ -67,6 +67,8 @@ export class AppDO {
     try {
       if (p === 'status') return json(this.core.status());
       if (p === 'check') return json(await this.core.check());
+      // what the app saved against the main sheets (gas health_, reads only): ?days=3; &fresh=1 reads Google first
+      if (p === 'health') { if (u.searchParams.get('fresh')) await this.core.copy('ATT'); this.core.drainChanged(); return json(this.core.runtime().run('health_', Number(u.searchParams.get('days') || 3))); }
       if (p === 'app') return json(this.core.setApp(u.searchParams.get('id')));
       if (p === 'copy') return json(await this.core.copy(String(u.searchParams.get('src') || '')));
       if (p === 'refresh') { await this.refresh('all'); return json(this.core.status()); }

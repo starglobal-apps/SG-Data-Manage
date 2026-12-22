@@ -15,9 +15,44 @@ var AFTER_SEND_FN = 'afterSendJob';
 // copies are still cleaned after a send (afterSendJob) as before.
 function importTimed_() {
   var log = String(runAllImport() || '');
-  try { cacheDelBig_('app_summary'); } catch (e) {}
+  ['app_summary', 'orders_agg', 'hist_agg2'].forEach(function(k) { try { cacheDelBig_(k); } catch (e) {} });   // worked out from MASTER DATA
   bumpData_();
   return log.slice(0, 400);
+}
+// Somebody typed in a main sheet (the server saw it change): the numbers worked out from that sheet are made again at the
+// next call, and every phone gets a new reply (22 Dec 2026; before, they could stay old until a phone's background call).
+var SRC_CACHES_ = { ATT: ['sheet_att3', 'incharge_map'], LOADING: ['loading_agg', 'loading_rows', 'unload_agg'], ENDLINE: ['quality_agg', 'defects_master', 'qa_sum_endline', 'qa_sum_final', 'qa_defh_endline', 'qa_defh_final'],
+  PLAN: ['plan_agg', 'plan_lc', 'plan_ext'], COST: ['bulletin_sam2', 'pack_sam'], ALLORDER: ['orders_agg'] };
+function srcChanged_(srcs) {
+  (srcs || []).forEach(function(s) { (SRC_CACHES_[s] || []).forEach(function(k) { try { cacheDelBig_(k); } catch (e) {} }); });
+  bumpData_();
+  return srcs;
+}
+// What the app saved against what is in the main sheets now, the last `days` days (server status page, reads only):
+//   att: each line / shift the app sent -> people in the app and in the sheet (missing / double / differs)
+//   out: each stitching output of the app with its status -> pieces in the app and in the Data sheet
+function health_(days) {
+  var from = fmtDate_(new Date(new Date().getTime() - (Number(days) || 3) * 86400000)); if (from < OUT_FROM_) from = OUT_FROM_;
+  var sh = sheetAttAgg_(), res = { from: from, att: [], out: [], hand: [] }, seen = {}, made = {};
+  ['STITCH_666', 'STITCH_117'].forEach(function(tk) {
+    var T = CFG.FINAL_TARGETS[tk], col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
+    (Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A" + T.minRow + ':P', { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []).forEach(function(r) {
+      var d = dateKey_(r[col.date]); if (d === '9999-12-31' || d < from) return;
+      var k = [d, str_(r[col.dept]), str_(r[col.srn]).toUpperCase(), /^final$/i.test(str_(r[col.shift])) ? 'Final' : 'OT'].join('|'); (made[k] = made[k] || []).push(num_(r[col.output]));
+    });
+  });
+  readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {
+    var d = str_(r.date), dept = str_(r.dept), s = str_(r.shift) || 'Final', p = parseJsonObj_(r.payload); if (d < from) return;
+    if (str_(r.type) === 'ATT') {
+      var k = d + '|' + dept + '|' + s, n = num_(p.manpower), have = sh[k] ? sh[k].count : 0; seen[k] = 1;
+      res.att.push([k, n, have, n === have ? 'ok' : !have ? 'MISSING' : have === 2 * n ? 'DOUBLE' : 'DIFFERS', str_(r.submitted_by), str_(r.submitted_at)]);
+    } else if (str_(r.type) === 'STITCH') {
+      var o = [d, dept, str_(r.srn).toUpperCase(), s === 'Final' ? 'Final' : 'OT'].join('|'), q = num_(p.output), m = made[o] || [], st = str_(r.status);
+      res.out.push([o, st, q, m.join('+'), st === 'Sent' ? (m.indexOf(q) >= 0 ? (m.length > 1 ? 'ok, ' + m.length + ' rows' : 'ok') : 'MISSING') : '', str_(r.submitted_by), str_(r.submitted_at)]);
+    }
+  });
+  Object.keys(sh).forEach(function(k) { if (k.slice(0, 10) >= from && !seen[k] && /\|FAC.*(Line|Packing)/i.test(k)) res.hand.push([k, sh[k].count]); });
+  return res;
 }
 function scheduleAfterSend_() {
   try { PropertiesService.getScriptProperties().setProperty('IMPORT_DUE', String(Date.now())); return true; } catch (e) { return false; }

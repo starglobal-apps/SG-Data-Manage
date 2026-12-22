@@ -7,7 +7,7 @@
   // Cloudflare Worker in front of Apps Script (cloudflare/): m.all comes from its D1 cache. Empty = call Apps Script directly.
   var WORKER_URL = (window.SG_CONFIG && window.SG_CONFIG.WORKER_URL) || '';
   var VERSION = '2.0';
-  var BUILD = 'v134';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
+  var BUILD = 'v135';   // bump with CACHE in sw.js: the Worker / server never answer a new build with a copy made by older code
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
@@ -130,7 +130,7 @@
   // Worker first (when set); when it cannot be reached or crashes, the call goes to Apps Script directly and the Worker
   // is skipped for 10 min. A save that is not safe to send twice (no rid) is never re-sent automatically.
   // calls that only read (same list as READ_ACTIONS in cloudflare/src/index.js): safe to send to Apps Script after the Worker failed
-  var READ_CALLS = /^(ping|login|me|masters|m\.(all|att|out|pms|pmsFind|pmsIn|packDay|outDay|reviewReport|srnReport|pdr|sentRows|warm)|att\.(get|status|prev|today)|orders\.active|hourly\.(get|day|rows)|hour\.get|factory\.today|line\.today|review\.(count|list)|users\.(recorders|list)|staff\.list|pms\.get|report\.(check|line|packing|srn|endline)|target\.get|defects\.list|manpower\.get|audit\.recent|push\.(sub|unsub|key|status|test))$/;
+  var READ_CALLS = /^(qa\.(home|list|get|photo)|ping|login|me|masters|m\.(all|att|out|pms|pmsFind|pmsIn|packDay|outDay|reviewReport|srnReport|pdr|sentRows|warm)|att\.(get|status|prev|today)|orders\.active|hourly\.(get|day|rows)|hour\.get|factory\.today|line\.today|review\.(count|list)|users\.(recorders|list)|staff\.list|pms\.get|report\.(check|line|packing|srn|endline)|target\.get|defects\.list|manpower\.get|audit\.recent|push\.(sub|unsub|key|status|test))$/;
   function workerOn() { if (!WORKER_URL) return false; var t = 0; try { t = +localStorage.getItem('sg_wdown') || 0; } catch (e) {} return Date.now() - t > 120000; }   // after a failure: Apps Script direct for 2 min
   function workerDown() { try { localStorage.setItem('sg_wdown', String(Date.now())); } catch (e) {} }
   function directPost(body, text, attempt, mob, again) {
@@ -147,6 +147,24 @@
         });
       });
   }
+  function workerPost(text, noWorker, safe, n) {
+    var again = function (netErr) {
+      if (safe && n < 2) return new Promise(function (res) { setTimeout(res, [1200, 3500][n]); }).then(function () { return workerPost(text, noWorker, safe, n + 1); });
+      if (noWorker) return noWorker;
+      if (netErr) throw netErr;
+      return { ok: false, error: 'BUSY', message: tx('Server busy — thodi der me dobara karo', 'Server is busy — trying again in a moment') };
+    };
+    return fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: text }).then(function (r) {
+      var xc = r.headers.get('X-Cache');
+      if (!xc || r.status >= 500) return again();   // not the server's own answer (Cloudflare error page)
+      return r.text().then(function (t) {
+        var d = null; try { d = JSON.parse(t); } catch (e) {}
+        if (!d || typeof d !== 'object' || (xc === 'ERROR' && d.error === 'BUSY')) return again();
+        d._cache = xc;
+        return d;
+      });
+    }, function (err) { return again(err); });
+  }
   function rawPost(body) {
     var mob = isMobile(), text = JSON.stringify(mob ? Object.assign({ lang: 'en' }, body) : body);
     var again = SAFE_AGAIN.test(String(body.action)) || !!body.rid;   // Google HTML page: tried again (as before)
@@ -155,6 +173,9 @@
     var pushCall = /^push\./.test(String(body.action));
     var noWorker = { ok: false, error: 'BUSY', message: 'Notification server not reachable — check the internet and try again' };
     if (pushCall && !WORKER_URL) return Promise.resolve(noWorker);
+    // the app lives on the Cloudflare server (22 Dec 2026): never answered by Apps Script any more — its data stopped on
+    // 11 Dec, a short server break showed old numbers. Safe calls are tried again; else the phone keeps its last data
+    if (WORKER_URL) return workerPost(text, pushCall ? noWorker : null, resend && !pushCall, 0);
     // after a Worker failure only reads skip it for 2 min; saves always try it first (their notifications are sent there)
     if (!pushCall && (!WORKER_URL || (!workerOn() && READ_CALLS.test(String(body.action))))) return directPost(body, text, 0, mob, again);
     return fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: text })

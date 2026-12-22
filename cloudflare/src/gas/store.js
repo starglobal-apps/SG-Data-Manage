@@ -43,14 +43,16 @@ export function createStore(sql) {
   function save(ss, sh, from) {
     const data = sh._data || [];
     let n = data.length; while (n > 0 && !data[n - 1]) n--;
-    const total = Math.ceil(n / CHUNK), first = Math.max(0, Math.floor((from || 0) / CHUNK));
+    const total = Math.ceil(n / CHUNK), first = Math.max(0, Math.floor((from || 0) / CHUNK)), cur = {};
+    all('SELECT i, rows FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, sh.name, first).forEach((c) => { cur[c.i] = c.rows; });
     let wrote = 0;
     for (let i = first; i < total; i++) {
-      const rows = data.slice(i * CHUNK, Math.min(n, (i + 1) * CHUNK)).map((r) => r || null);
-      run('INSERT INTO chunks (ss, name, i, rows) VALUES (?, ?, ?, ?) ON CONFLICT (ss, name, i) DO UPDATE SET rows = excluded.rows', ss, sh.name, i, enc(rows));
+      const rows = data.slice(i * CHUNK, Math.min(n, (i + 1) * CHUNK)).map((r) => r || null), t = enc(rows);
+      if (cur[i] === t) continue;   // written only where it differs (MASTER DATA is built whole every 10 min)
+      run('INSERT INTO chunks (ss, name, i, rows) VALUES (?, ?, ?, ?) ON CONFLICT (ss, name, i) DO UPDATE SET rows = excluded.rows', ss, sh.name, i, t);
       wrote++;
     }
-    run('DELETE FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, sh.name, total);
+    if (Object.keys(cur).some((i) => +i >= total)) run('DELETE FROM chunks WHERE ss = ? AND name = ? AND i >= ?', ss, sh.name, total);
     const ord = (all('SELECT ord FROM sheets WHERE ss = ? AND name = ?', ss, sh.name)[0] || {}).ord;
     run('INSERT INTO sheets (ss, name, sid, max_rows, max_cols, nrows, ord, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ss, name) DO UPDATE SET sid = excluded.sid, max_rows = excluded.max_rows, max_cols = excluded.max_cols, nrows = excluded.nrows, at = excluded.at',
       ss, sh.name, sh.id, sh.maxRows, sh.maxCols, n, ord === undefined || ord === null ? names(ss).length : ord, Date.now());

@@ -279,7 +279,7 @@ const ver = () => env.DB.sql.prepare("SELECT v FROM meta WHERE k='ver'").get().v
   const DO = { calls: [], fail: false };
   env.APP = { idFromName: () => 'id', get: () => ({ fetch: async (u, init) => {
     DO.calls.push({ path: new URL(u).pathname, body: init && init.body });
-    if (new URL(u).pathname === '/internal/api') return DO.fail ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ ok: true, from: 'do', action: JSON.parse(init.body).action, att: { ok: true }, out: { ok: true }, pms: { ok: true }, rev: null }));
+    if (new URL(u).pathname === '/internal/api') return DO.fail || (DO.failOnce && !(DO.failOnce = false)) ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ ok: true, from: 'do', action: JSON.parse(init.body).action, att: { ok: true }, out: { ok: true }, pms: { ok: true }, rev: null }));
     return new Response('{"ok":true}');
   } }) };
   const off = await all('tokA'); await settle();
@@ -314,8 +314,19 @@ const ver = () => env.DB.sql.prepare("SELECT v FROM meta WHERE k='ver'").get().v
   const g1 = GAS.calls.length;
   const s2 = await post({ action: 'att.save', token: 'tokA', rid: 'w2' });
   const r2 = await post({ action: 'att.get', token: 'tokA' });
-  check('write mode, Durable Object down: a save -> BUSY (not to Apps Script); reading -> Apps Script', s2.json.ok === false && s2.json.error === 'BUSY' && r2.json.ok && GAS.calls.slice(g1).map((c) => c.action).join() === 'att.get', [s2.json, GAS.calls.slice(g1).map((c) => c.action)]);
+  check('write mode, Durable Object down: save and reading -> BUSY, never old numbers from Apps Script', s2.json.ok === false && s2.json.error === 'BUSY' && r2.json.ok === false && r2.json.error === 'BUSY' && GAS.calls.length === g1, [s2.json, r2.json, GAS.calls.slice(g1).map((c) => c.action)]);
   DO.fail = false;
+  // one short failure: a read and a save with a request id are tried again (once applied); a save without an id is not
+  const c1 = DO.calls.length; DO.failOnce = true;
+  const s3 = await post({ action: 'att.save', token: 'tokA', rid: 'w3' });
+  DO.failOnce = true; const r3 = await post({ action: 'att.get', token: 'tokA' });
+  DO.failOnce = true; const s4 = await post({ action: 'users.save', token: 'tokA' });
+  check('one short failure: read / save with an id answered on the second try, a save without an id says BUSY', s3.json.from === 'do' && r3.json.from === 'do' && s4.json.error === 'BUSY' && DO.calls.length - c1 >= 4, [s3.json, r3.json, s4.json]);
+  // D1 not answering: the app stays on the Durable Object (before, every call went to Apps Script: old numbers)
+  const prep = env.DB.prepare; env.DB.prepare = () => { throw new Error('D1 down'); };
+  const g2 = GAS.calls.length, m5 = await post({ action: 'att.get', token: 'tokA' });
+  env.DB.prepare = prep;
+  check('D1 down: still answered by the Durable Object', m5.json.from === 'do' && GAS.calls.length === g2, [m5.json, GAS.calls.length - g2]);
   env.DB.sql.prepare("UPDATE meta SET v = 0 WHERE k IN ('serve_do', 'write_do')").run();
   delete env.APP;
 }
