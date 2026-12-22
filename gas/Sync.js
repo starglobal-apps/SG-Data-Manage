@@ -38,7 +38,7 @@ function health_(days) {
     var T = CFG.FINAL_TARGETS[tk], col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
     (Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A" + T.minRow + ':P', { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []).forEach(function(r) {
       var d = dateKey_(r[col.date]); if (d === '9999-12-31' || d < from) return;
-      var k = [d, str_(r[col.dept]), str_(r[col.srn]).toUpperCase(), /^final$/i.test(str_(r[col.shift])) ? 'Final' : 'OT'].join('|'); (made[k] = made[k] || []).push(num_(r[col.output]));
+      var k = [d, str_(r[col.dept]), str_(r[col.srn]).toUpperCase(), /^final$/i.test(str_(r[col.shift])) ? 'Final' : 'OT'].join('|'); (made[k] = made[k] || []).push({ q: num_(r[col.output]), mp: num_(r[col.manpower]), h: num_(r[col.hours]) });
     });
   });
   readTab_(CFG.TABS.DAY_SUMMARY).forEach(function(r) {
@@ -47,10 +47,23 @@ function health_(days) {
       var k = d + '|' + dept + '|' + s, n = num_(p.manpower), have = sh[k] ? sh[k].count : 0; seen[k] = 1;
       res.att.push([k, n, have, n === have ? 'ok' : !have ? 'MISSING' : have === 2 * n ? 'DOUBLE' : 'DIFFERS', str_(r.submitted_by), str_(r.submitted_at)]);
     } else if (str_(r.type) === 'STITCH') {
-      var o = [d, dept, str_(r.srn).toUpperCase(), s === 'Final' ? 'Final' : 'OT'].join('|'), q = num_(p.output), m = made[o] || [], st = str_(r.status);
-      res.out.push([o, st, q, m.join('+'), st === 'Sent' ? (m.indexOf(q) >= 0 ? (m.length > 1 ? 'ok, ' + m.length + ' rows' : 'ok') : 'MISSING') : '', str_(r.submitted_by), str_(r.submitted_at)]);
+      var o = [d, dept, str_(r.srn).toUpperCase(), s === 'Final' ? 'Final' : 'OT'].join('|'), q = num_(p.output), m = made[o] || [], st = str_(r.status), qs = m.map(function(x) { return x.q; });
+      res.out.push([o, st, q + ' (' + num_(p.operators !== undefined ? p.operators : p.manpower) + ' x ' + num_(p.hours) + 'h)', m.map(function(x) { return x.q + ' (' + x.mp + ' x ' + x.h + 'h)'; }).join(' + '), st === 'Sent' ? (qs.indexOf(q) >= 0 ? (m.length > 1 ? 'ok, ' + m.length + ' rows' : 'ok') : 'MISSING') : qs.indexOf(q) >= 0 ? 'already in the sheet' : '', str_(r.submitted_by), str_(r.submitted_at)]);
     }
   });
+  // the sheet's rows (with their row numbers) of the lines that are not the same
+  res.rows = {}; var want = {}; res.att.forEach(function(a) { if (a[3] !== 'ok') want[a[0]] = res.rows[a[0]] = []; });
+  if (Object.keys(want).length) ['ATT_666', 'ATT_117', 'ATT_OT'].forEach(function(tk) {
+    var T = CFG.FINAL_TARGETS[tk], col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c - 1; });
+    (Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), "'" + T.sheet + "'!A1:O", { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || []).forEach(function(r, i) {
+      var dept = str_(r[col.dept]); if (!dept) return;
+      var s = tk === 'ATT_OT' ? (/night/i.test(str_(r[col.otType])) ? 'Night' : 'OT') : 'Final', l = want[dateKey_(r[col.date]) + '|' + dept + '|' + s];
+      if (l) l.push([i + 1, str_(r[col.role]), num_(r[col.hours]), num_(r[col.count]), str_(r[col.incharge]), str_(r[col.supervisor]), str_(r[col.srn]), str_(r[col.status])].join(' | '));
+    });
+  });
+  // lines whose output is not filled yet (Output tab)
+  var adm = usersRows_().filter(function(u) { return isAdmin_(u); })[0]; res.pending = [];
+  if (adm) ['666', '117'].forEach(function(f) { try { (mOut_({ factory: f }, adm).groups || []).forEach(function(g) { g.lines.forEach(function(l) { if (l.date >= from) res.pending.push([l.date, l.dept, l.shift].join('|')); }); }); } catch (e) { res.pending.push('error ' + e.message); } });
   Object.keys(sh).forEach(function(k) { if (k.slice(0, 10) >= from && !seen[k] && /\|FAC.*(Line|Packing)/i.test(k)) res.hand.push([k, sh[k].count]); });
   return res;
 }

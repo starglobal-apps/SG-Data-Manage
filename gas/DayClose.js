@@ -394,10 +394,18 @@ function reviewSend_(req, user) {
     // only marked Sent (SL033 OT 25 Nov 2026 went in twice)
     ['STITCH_666', 'STITCH_117'].forEach(function(tk) {
       if (!byTarget[tk]) return;
-      var have = {};
-      try { have = stitchSheetSigs_(CFG.FINAL_TARGETS[tk]); } catch (e) { return; }
+      var have = {}, by = {};
+      try { have = stitchSheetSigs_(CFG.FINAL_TARGETS[tk], by); } catch (e) { return; }
+      // the same pieces of that date / line / SRN typed by hand with another manpower or hours are the same output too
+      // (22 Dec 2026, user: no double submit); rows the app sent itself (OT and Night with equal pieces) do not count
+      var mine = {}; Object.keys(now).forEach(function(id) {
+        var f = now[id]; if (str_(f.type) !== 'STITCH' || str_(f.status) !== 'Sent') return;
+        var fin = finalRow_(f, parseJsonObj_(f.payload)); if (fin && fin.target === tk) { var q = stitchQty_(fin.rows[0]); mine[q] = (mine[q] || 0) + 1; }
+      });
       byTarget[tk] = byTarget[tk].filter(function(x) {
-        if (!have[stitchSig_(x.rows[0])]) return true;
+        var q = stitchQty_(x.rows[0]);
+        if (!have[stitchSig_(x.rows[0])] && !(num_(x.rows[0].output) > 0 && (by[q] || 0) > (mine[q] || 0))) return true;
+        if (by[q]) by[q]--;   // that row in the sheet stands for this output only
         sentIds.push(str_(x.r.id)); log.push(tk + ': ' + str_(x.r.dept) + ' ' + str_(x.r.srn) + ' ' + str_(x.r.shift) + ' already in the sheet — not written again');
         return false;
       });
@@ -429,8 +437,10 @@ function reviewSend_(req, user) {
 function stitchSig_(o) {
   return [dateKey_(o.date), str_(o.dept), str_(o.srn).toUpperCase(), /^final$/i.test(str_(o.shift)) ? 'Final' : 'OT', num_(o.manpower), num_(o.hours), num_(o.output)].join('|');
 }
-// every stitching row of the main sheet as { sig: 1 }
-function stitchSheetSigs_(T) {
+// the same without manpower and hours
+function stitchQty_(o) { return [dateKey_(o.date), str_(o.dept), str_(o.srn).toUpperCase(), /^final$/i.test(str_(o.shift)) ? 'Final' : 'OT', num_(o.output)].join('|'); }
+// every stitching row of the main sheet as { sig: 1 }; by (optional) gets { stitchQty_: number of rows }
+function stitchSheetSigs_(T, by) {
   var col = {}; Object.keys(T.cols).forEach(function(c) { col[T.cols[c]] = +c; });
   var maxC = Math.max(col.date, col.dept, col.srn, col.shift, col.manpower, col.hours, col.output);
   var v = Sheets.Spreadsheets.Values.get(srcId_(T.srcKey), a1_(T.sheet, T.minRow, 1, maxC), { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' }).values || [];
@@ -438,7 +448,9 @@ function stitchSheetSigs_(T) {
   v.forEach(function(r) {
     var g = function(f) { return r[col[f] - 1]; };
     if (!str_(g('dept'))) return;
-    out[stitchSig_({ date: g('date'), dept: g('dept'), srn: g('srn'), shift: g('shift'), manpower: g('manpower'), hours: g('hours'), output: g('output') })] = 1;
+    var o = { date: g('date'), dept: g('dept'), srn: g('srn'), shift: g('shift'), manpower: g('manpower'), hours: g('hours'), output: g('output') };
+    out[stitchSig_(o)] = 1;
+    if (by) { var q = stitchQty_(o); by[q] = (by[q] || 0) + 1; }
   });
   return out;
 }

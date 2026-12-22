@@ -593,6 +593,15 @@ setField_(CFG.TABS.DAY_SUMMARY, r33._row, 'status', 'Approved'); invalidateDaily
 resendApproved_();
 var st33 = readTab_(CFG.TABS.DAY_SUMMARY).filter(x => x.id === r33.id)[0].status;
 check('approved output already in the sheet: auto-send does not write it again, marks it Sent', n33 === 1 && dRows33() === 1 && st33 === 'Sent', [n33, dRows33(), st33]);
+// the same output typed by hand with another manpower / hours: not written again; other pieces: written
+var data33 = ssById(ATTID).getSheetByName('Data'), i33 = data33.data.findIndex((r, i) => i && r && str_(r[2]) === L1 && str_(r[3]) === 'SRN0621A' && dateKey_(r[0]) === D31), keep33 = data33.data[i33].slice();
+var again33 = () => { setField_(CFG.TABS.DAY_SUMMARY, r33._row, 'status', 'Approved'); invalidateDaily_(CFG.TABS.DAY_SUMMARY); resendApproved_(); return dRows33() + ' ' + readTab_(CFG.TABS.DAY_SUMMARY).filter(x => x.id === r33.id)[0].status; };
+if (DO_MODE) data33.getRange(i33 + 1, 7, 1, 2).setValues([[3, 5]]); else { data33.data[i33][6] = 3; data33.data[i33][7] = 5; }
+var h33a = again33();
+if (DO_MODE) data33.getRange(i33 + 1, 9).setValue(1); else data33.data[i33][8] = 1;
+var h33b = again33();
+check('output typed by hand with another manpower: not written again; different pieces: written', h33a === '1 Sent' && h33b === '2 Sent', [h33a, h33b]);
+if (DO_MODE) { data33.deleteRow(data33.getLastRow()); data33.getRange(i33 + 1, 1, 1, keep33.length).setValues([keep33.map(v => v === undefined || v === null ? '' : v)]); RT.commit(); RT.store.run("UPDATE outbox SET state = 'done' WHERE state = 'new'"); } else { data33.data.pop(); data33.data[i33] = keep33; }
 // ========== 34. auto floor: the phone attendance floor comes from the line number (admin can switch it off) ==========
 var D34 = fmtDate_(new Date(new Date(TODAY + 'T12:00:00').getTime() - 5 * 86400000));
 var fl34 = () => readTab_(CFG.TABS.ATT_DAILY).filter(r => r.date === D34 && r.dept === L3 && r.shift === 'Final').map(r => r.floor);
